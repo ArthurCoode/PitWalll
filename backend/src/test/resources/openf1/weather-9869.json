@@ -1,0 +1,26 @@
+[
+ {
+  "date": "2025-11-09T16:07:20.633000+00:00",
+  "session_key": 9869,
+  "air_temperature": 17.9,
+  "meeting_key": 1273,
+  "pressure": 929.9,
+  "track_temperature": 32.7,
+  "wind_direction": 124,
+  "humidity": 70.0,
+  "rainfall": 0,
+  "wind_speed": 1.0
+ },
+ {
+  "date": "2025-11-09T16:08:20.631000+00:00",
+  "session_key": 9869,
+  "air_temperature": 17.9,
+  "meeting_key": 1273,
+  "pressure": 929.9,
+  "track_temperature": 32.7,
+  "wind_direction": 160,
+  "humidity": 70.0,
+  "rainfall": 0,
+  "wind_speed": 1.3
+ }
+]

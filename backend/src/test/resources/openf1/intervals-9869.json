@@ -1,0 +1,42 @@
+[
+ {
+  "date": "2025-11-09T16:07:05.329000+00:00",
+  "session_key": 9869,
+  "interval": 0.0,
+  "driver_number": 4,
+  "meeting_key": 1273,
+  "gap_to_leader": 0.0
+ },
+ {
+  "date": "2025-11-09T17:03:20.312000+00:00",
+  "session_key": 9869,
+  "interval": 0.19,
+  "driver_number": 12,
+  "meeting_key": 1273,
+  "gap_to_leader": 0.19
+ },
+ {
+  "date": "2025-11-09T17:48:10.811000+00:00",
+  "session_key": 9869,
+  "gap_to_leader": "+1 LAP",
+  "interval": 21.976,
+  "driver_number": 44,
+  "meeting_key": 1273
+ },
+ {
+  "date": "2025-11-09T17:48:12.952000+00:00",
+  "session_key": 9869,
+  "gap_to_leader": "+1 LAP",
+  "interval": 22.093,
+  "driver_number": 44,
+  "meeting_key": 1273
+ },
+ {
+  "date": "2025-11-09T17:03:21.375000+00:00",
+  "session_key": 9869,
+  "interval": null,
+  "driver_number": 23,
+  "meeting_key": 1273,
+  "gap_to_leader": 1.282
+ }
+]

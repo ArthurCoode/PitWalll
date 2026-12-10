@@ -10,7 +10,7 @@ spring:
   # Os valores padrão abaixo servem só para o ambiente local do docker-compose.
   # Em qualquer outro ambiente, defina as variáveis (ver .env.example na raiz).
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5442/pitwall}
+    url: ${DB_URL:jdbc:postgresql://localhost:5442/pitwall?reWriteBatchedInserts=true}
     username: ${DB_USER:pitwall}
     password: ${DB_PASSWORD:pitwall}
   data:
@@ -29,3 +29,26 @@ management:
     health:
       probes:
         enabled: true
+
+pitwall:
+  admin:
+    # Token exigido no header X-Admin-Token das rotas /api/admin/**.
+    # Sem valor definido, as rotas de admin ficam desabilitadas (falha fechada).
+    token: ${PITWALL_ADMIN_TOKEN:}
+  openf1:
+    base-url: https://api.openf1.org/v1
+    # Limites do plano gratuito (openf1.org): 3 req/s e 30 req/min.
+    requests-per-second: 3
+    requests-per-minute: 30
+    max-retries: 5
+    initial-backoff: 2s
+    max-backoff: 60s
+    connect-timeout: 10s
+    read-timeout: 60s
+  ingestion:
+    # Tamanho de cada janela dos endpoints pesados (location, car_data, intervals).
+    window-size: 15m
+    # Os dados começam antes do horário oficial (volta de apresentação, saída dos boxes).
+    margin-before-start: 60m
+    margin-after-end: 30m
+    batch-size: 1000
