@@ -1,6 +1,7 @@
 package dev.arthur.pitwall.api;
 
 import java.util.Collection;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import dev.arthur.pitwall.processing.RaceStateStore;
 import dev.arthur.pitwall.replay.ReplayRoom;
 import dev.arthur.pitwall.replay.RoomService;
 import jakarta.validation.Valid;
@@ -37,8 +39,11 @@ class RoomController {
 
 	private final RoomService rooms;
 
-	RoomController(RoomService rooms) {
+	private final RaceStateStore raceState;
+
+	RoomController(RoomService rooms, RaceStateStore raceState) {
 		this.rooms = rooms;
+		this.raceState = raceState;
 	}
 
 	@PostMapping
@@ -55,6 +60,17 @@ class RoomController {
 	@GetMapping("/{id}")
 	ReplayRoom.Status get(@PathVariable UUID id) {
 		return rooms.status(id);
+	}
+
+	/**
+	 * Snapshot do estado da corrida (mesmo formato da mensagem SNAPSHOT do WebSocket).
+	 * Antes do primeiro evento processado, devolve 404.
+	 */
+	@GetMapping("/{id}/state")
+	Map<String, Object> state(@PathVariable UUID id) {
+		rooms.status(id);
+		return raceState.snapshot(id)
+			.orElseThrow(() -> new ResourceNotFoundException("A sala " + id + " ainda não tem estado processado"));
 	}
 
 	@PostMapping("/{id}/commands")

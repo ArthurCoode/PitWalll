@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 
 import dev.arthur.pitwall.replay.ReplayEventRepository.ReplaySession;
 import dev.arthur.pitwall.shared.RedisKeys;
+import dev.arthur.pitwall.shared.RoomLifecycle;
 import dev.arthur.pitwall.shared.Sleeper;
 import jakarta.annotation.PreDestroy;
 
@@ -48,8 +50,11 @@ public class RoomService {
 
 	private final Clock clock;
 
+	private final ApplicationEventPublisher lifecycle;
+
 	public RoomService(ReplayEventRepository events, EventPublisher publisher, StringRedisTemplate redis,
-			ReplayProperties properties, Clock clock) {
+			ReplayProperties properties, Clock clock, ApplicationEventPublisher lifecycle) {
+		this.lifecycle = lifecycle;
 		this.events = events;
 		this.publisher = publisher;
 		this.redis = redis;
@@ -77,6 +82,7 @@ public class RoomService {
 			.name("replay-room-" + room.id())
 			.start(() -> room.run(Sleeper.SYSTEM, properties.tickInterval()));
 		rooms.put(room.id(), new RunningRoom(room, thread));
+		lifecycle.publishEvent(new RoomLifecycle.RoomOpened(room.id(), sessionKey));
 		log.info("Sala {} criada para a sessão {} ({}x)", room.id(), sessionKey, speed);
 		return room.status();
 	}
@@ -116,25 +122,30 @@ public class RoomService {
 		if (running == null) {
 			throw new RoomExceptions.RoomNotFound(id);
 		}
+		lifecycle.publishEvent(new RoomLifecycle.RoomClosed(id));
 		stop(running);
 		log.info("Sala {} encerrada", id);
 	}
 
 	@PreDestroy
 	void closeAll() {
+		// No desligamento não publicamos RoomClosed: o contexto já está fechando, e os processadores
+		// param no próprio @PreDestroy.
 		rooms.values().forEach(this::stop);
 		rooms.clear();
 	}
 
 	@EventListener(ApplicationReadyEvent.class)
-	void discardOrphanStreams() {
+	void discardOrphanRoomKeys() {
 		Set<String> orphans = new HashSet<>();
-		try (var keys = redis.scan(ScanOptions.scanOptions().match(RedisKeys.EVENTS_PREFIX + "*").count(100).build())) {
-			keys.forEachRemaining(orphans::add);
+		for (String prefix : RedisKeys.ROOM_PREFIXES) {
+			try (var keys = redis.scan(ScanOptions.scanOptions().match(prefix + "*").count(100).build())) {
+				keys.forEachRemaining(orphans::add);
+			}
 		}
 		if (!orphans.isEmpty()) {
 			redis.delete(orphans);
-			log.info("{} streams de salas antigas apagados", orphans.size());
+			log.info("{} chaves de salas antigas apagadas", orphans.size());
 		}
 	}
 

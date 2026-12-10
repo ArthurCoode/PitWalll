@@ -1,0 +1,165 @@
+package dev.arthur.pitwall.processing;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.data.redis.RedisSystemException;
+import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import dev.arthur.pitwall.shared.RedisKeys;
+import dev.arthur.pitwall.shared.Sleeper;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Consumidor único do stream de eventos de uma sala.
+ *
+ * <p><b>Por que um só:</b> num consumer group, as mensagens são divididas entre os consumidores. Com
+ * dois consumidores na mesma sala, eventos do mesmo piloto poderiam ser aplicados fora de ordem. O
+ * paralelismo é entre salas (uma virtual thread por sala), nunca dentro de uma sala.
+ *
+ * <p><b>Recuperação:</b> ao iniciar, lê primeiro as mensagens pendentes deste consumidor (entregues
+ * antes, mas sem ACK) e só depois passa para as novas. O {@code lastEventId} do estado descarta as
+ * que já tinham sido aplicadas.
+ *
+ * <p>Lê sem BLOCK, com uma pausa curta quando não há nada: um XREADGROUP com BLOCK prenderia a
+ * conexão compartilhada do Redis usada pelo resto da aplicação.
+ */
+final class RoomProcessor {
+
+	private static final Logger log = LoggerFactory.getLogger(RoomProcessor.class);
+
+	static final String CONSUMER = "processor-1";
+
+	private final UUID roomId;
+
+	private final StringRedisTemplate redis;
+
+	private final RaceStateStore store;
+
+	private final JsonMapper json;
+
+	private final ProcessingProperties properties;
+
+	private final RaceState state;
+
+	private final String eventsKey;
+
+	RoomProcessor(UUID roomId, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
+			ProcessingProperties properties) {
+		this.roomId = roomId;
+		this.redis = redis;
+		this.store = store;
+		this.json = json;
+		this.properties = properties;
+		this.state = new RaceState(properties.paceWindow(), properties.fuelEffectPerLap());
+		this.eventsKey = RedisKeys.events(roomId);
+	}
+
+	void run(Sleeper sleeper) {
+		MDC.put("roomId", roomId.toString());
+		try {
+			recover();
+			boolean retryPending = false;
+			while (!Thread.currentThread().isInterrupted()) {
+				int processed;
+				try {
+					// Depois de uma falha, relê as pendentes: um XREADGROUP com ">" nunca as entregaria de novo.
+					processed = processNext(retryPending ? ReadOffset.from("0") : ReadOffset.lastConsumed());
+					retryPending = false;
+				}
+				catch (RuntimeException e) {
+					log.error("Falha ao processar lote; os eventos continuam pendentes", e);
+					retryPending = true;
+					processed = 0;
+				}
+				if (processed == 0) {
+					sleeper.sleep(properties.pollInterval());
+				}
+			}
+		}
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+		finally {
+			MDC.clear();
+		}
+	}
+
+	/**
+	 * Lê e processa um lote. Público no pacote para os testes chamarem passo a passo.
+	 * @return quantos registros foram lidos
+	 */
+	int processNext(ReadOffset offset) {
+		List<MapRecord<String, Object, Object>> records = redis.opsForStream()
+			.read(Consumer.from(RedisKeys.PROCESSORS_GROUP, CONSUMER),
+					StreamReadOptions.empty().count(properties.batchSize()), StreamOffset.create(eventsKey, offset));
+		if (records == null || records.isEmpty()) {
+			return 0;
+		}
+		List<String> ackIds = new ArrayList<>(records.size());
+		for (MapRecord<String, Object, Object> record : records) {
+			ackIds.add(record.getId().getValue());
+			state.apply(parse(record));
+		}
+		store.commit(roomId, state, state.drain(), ackIds);
+		return records.size();
+	}
+
+	/**
+	 * Preparação ao iniciar: garante o consumer group, continua a numeração do estado gravado e
+	 * processa as mensagens que ficaram pendentes de uma execução anterior.
+	 */
+	void recover() {
+		createGroup();
+		restoreMeta();
+		while (processNext(ReadOffset.from("0")) > 0) {
+			// esvazia as pendentes antes de ler as novas
+		}
+	}
+
+	void createGroup() {
+		byte[] key = eventsKey.getBytes(StandardCharsets.UTF_8);
+		try {
+			redis.execute((RedisCallback<Object>) connection -> {
+				// MKSTREAM: cria o stream vazio se o replay ainda não publicou nada.
+				connection.streamCommands().xGroupCreate(key, RedisKeys.PROCESSORS_GROUP, ReadOffset.from("0"), true);
+				return null;
+			});
+		}
+		catch (RedisSystemException e) {
+			if (!String.valueOf(e.getMostSpecificCause().getMessage()).contains("BUSYGROUP")) {
+				throw e;
+			}
+		}
+	}
+
+	private void restoreMeta() {
+		store.readMeta(roomId).ifPresent(meta -> state.restore(
+				((Number) meta.getOrDefault("seq", 0)).longValue(),
+				meta.get("lastEventId") == null ? null : StreamId.parse((String) meta.get("lastEventId")),
+				((Number) meta.getOrDefault("epoch", 0)).longValue()));
+	}
+
+	@SuppressWarnings("unchecked")
+	private IncomingEvent parse(MapRecord<String, Object, Object> record) {
+		Map<String, Object> event = json.readValue((String) record.getValue().get("event"), Map.class);
+		Object payload = event.get("payload");
+		return new IncomingEvent(StreamId.parse(record.getId().getValue()), ((Number) event.get("epoch")).longValue(),
+				(String) event.get("type"), (Integer) event.get("driverNumber"), Instant.parse((String) event.get("ts")),
+				payload instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of());
+	}
+
+}

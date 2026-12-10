@@ -61,3 +61,11 @@ pitwall:
     max-rooms: 10
     # ~50 mil eventos: cerca de 1 minuto de folga para os consumidores a 10x.
     stream-max-length: 50000
+  processing:
+    batch-size: 500
+    poll-interval: 50ms
+    updates-max-length: 50000
+    # Ritmo recente = média das últimas N voltas representativas.
+    pace-window: 5
+    # Ganho de tempo por volta pela queima de combustível (s), usado na degradação do pneu.
+    fuel-effect-per-lap: 0.04
