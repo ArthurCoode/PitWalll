@@ -28,6 +28,13 @@ export interface RoomSummary {
   finished: boolean;
 }
 
+export interface Track {
+  sessionKey: number;
+  driverNumber: number;
+  lapNumber: number;
+  points: { x: number; y: number }[];
+}
+
 /** URL do backend vista pelo servidor do Next (Server Components e rewrites). */
 export function backendUrl(): string {
   return process.env.BACKEND_URL ?? "http://localhost:8090";

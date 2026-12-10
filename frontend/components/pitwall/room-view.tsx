@@ -1,35 +1,40 @@
 "use client";
 
 import Link from "next/link";
-import { use, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useState } from "react";
 
-import type { DriverInfo, SessionSummary } from "@/lib/api";
+import type { DriverInfo, SessionSummary, Track } from "@/lib/api";
+import { PositionBuffer, type PositionsSample } from "@/lib/race/positions";
 import { useRaceStore } from "@/lib/race/store";
 import { useRaceSocket } from "@/lib/race/use-race-socket";
 import { Leaderboard } from "./leaderboard";
 import { RaceHeader } from "./race-header";
 import { ReplayControls } from "./replay-controls";
+import { TrackMap } from "./track-map";
 
 interface Catalog {
   session: SessionSummary | null;
   drivers: Record<number, DriverInfo>;
+  track: Track | null;
 }
 
 /** Nomes, cores das equipes e dados da sessão: carregados uma vez, quando o status diz qual é a sessão. */
 function useCatalog(sessionKey: number | undefined): Catalog {
-  const [catalog, setCatalog] = useState<Catalog>({ session: null, drivers: {} });
+  const [catalog, setCatalog] = useState<Catalog>({ session: null, drivers: {}, track: null });
   useEffect(() => {
     if (sessionKey == null) return;
     let cancelled = false;
     Promise.all([
       fetch("/api/sessions").then((r) => r.json() as Promise<SessionSummary[]>),
       fetch(`/api/sessions/${sessionKey}/drivers`).then((r) => r.json() as Promise<DriverInfo[]>),
+      fetch(`/api/sessions/${sessionKey}/track`).then((r) => (r.ok ? (r.json() as Promise<Track>) : null)),
     ])
-      .then(([sessions, drivers]) => {
+      .then(([sessions, drivers, track]) => {
         if (cancelled) return;
         setCatalog({
           session: sessions.find((s) => s.sessionKey === sessionKey) ?? null,
           drivers: Object.fromEntries(drivers.map((d) => [d.driverNumber, d])),
+          track,
         });
       })
       .catch(() => {
@@ -44,7 +49,11 @@ function useCatalog(sessionKey: number | undefined): Catalog {
 
 export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
   const { roomId } = use(params);
-  const send = useRaceSocket(roomId);
+  // Um buffer por sala; as amostras não passam pelo estado do React.
+  const [buffer] = useState(() => new PositionBuffer());
+  useEffect(() => () => buffer.clear(), [buffer, roomId]);
+  const onPositions = useCallback((samples: PositionsSample[]) => buffer.add(samples), [buffer]);
+  const send = useRaceSocket(roomId, onPositions);
   const race = useRaceStore((s) => s.race);
   const connection = useRaceStore((s) => s.connection);
   const closedReason = useRaceStore((s) => s.closedReason);
@@ -64,12 +73,17 @@ export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
   return (
     <div className="flex min-h-screen flex-1 flex-col">
       <RaceHeader race={race} session={catalog.session} connection={connection} />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-4 sm:px-6">
-        {race.ready ? (
-          <Leaderboard race={race} drivers={catalog.drivers} />
-        ) : (
-          <p className="py-20 text-center text-muted">Conectando à sala…</p>
-        )}
+      <main className="mx-auto grid w-full max-w-7xl flex-1 items-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="lg:order-1">
+          {race.ready ? (
+            <Leaderboard race={race} drivers={catalog.drivers} />
+          ) : (
+            <p className="py-20 text-center text-muted">Conectando à sala…</p>
+          )}
+        </div>
+        <div className="lg:sticky lg:top-4 lg:order-2">
+          <TrackMap track={catalog.track} drivers={Object.values(catalog.drivers)} buffer={buffer} />
+        </div>
       </main>
       <ReplayControls
         replay={race.replay}

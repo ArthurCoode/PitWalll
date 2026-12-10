@@ -1,5 +1,7 @@
 import { memo } from "react";
 
+import { useRaceStore } from "@/lib/race/store";
+
 import type { DriverInfo } from "@/lib/api";
 import { gap, lapTime } from "@/lib/format";
 import { standings, type Move, type RaceState } from "@/lib/race/reducer";
@@ -16,10 +18,12 @@ const TYRES: Record<string, { letter: string; color: string; name: string }> = {
 export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Record<number, DriverInfo> }) {
   const rows = standings(race.drivers);
   const sessionBest = Math.min(...rows.map((d) => d.bestLap ?? Infinity));
+  const focus = useRaceStore((s) => s.focus);
+  const toggleFocus = useRaceStore((s) => s.toggleFocus);
 
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-      <table className="w-full min-w-[720px] border-collapse text-sm">
+      <table className="w-full min-w-[640px] border-collapse text-sm">
         <thead>
           <tr className="border-b border-line text-left text-[11px] uppercase tracking-wider text-muted">
             <th className="w-12 py-2 pl-4 font-medium">Pos</th>
@@ -41,6 +45,8 @@ export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Recor
               info={drivers[d.driverNumber]}
               move={race.moves[d.driverNumber]}
               sessionBest={sessionBest}
+              focused={focus === d.driverNumber}
+              onSelect={toggleFocus}
             />
           ))}
         </tbody>
@@ -54,11 +60,15 @@ const Row = memo(function Row({
   info,
   move,
   sessionBest,
+  focused,
+  onSelect,
 }: {
   driver: DriverState;
   info: DriverInfo | undefined;
   move: Move | undefined;
   sessionBest: number;
+  focused: boolean;
+  onSelect: (driverNumber: number) => void;
 }) {
   const tyre = d.compound ? TYRES[d.compound] : undefined;
   const isLeader = d.position === 1;
@@ -67,7 +77,13 @@ const Row = memo(function Row({
     lastIsBest && d.lastLap === sessionBest ? "text-session-best" : lastIsBest ? "text-personal-best" : "";
 
   return (
-    <tr className="border-b border-line/60 font-mono tabular-nums last:border-0 hover:bg-surface-2">
+    <tr
+      onClick={() => onSelect(d.driverNumber)}
+      aria-selected={focused}
+      className={`cursor-pointer border-b border-line/60 font-mono tabular-nums last:border-0 hover:bg-surface-2 ${
+        focused ? "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]" : ""
+      }`}
+    >
       <td className="py-2 pl-4">
         <span className="inline-flex w-8 items-center gap-1">
           <span className="w-4 text-right">{d.position ?? "—"}</span>
@@ -91,7 +107,7 @@ const Row = memo(function Row({
           />
           <span className="w-6 text-right font-mono text-xs text-muted">{d.driverNumber}</span>
           <span className="font-semibold">{info?.acronym ?? "—"}</span>
-          <span className="hidden text-xs text-muted md:inline">{info?.teamName}</span>
+          <span className="hidden text-xs text-muted 2xl:inline">{info?.teamName}</span>
         </span>
       </td>
       <td className="py-2 text-right">{isLeader ? <span className="text-muted">Líder</span> : gap(d.gapToLeader, d.lapsDown)}</td>

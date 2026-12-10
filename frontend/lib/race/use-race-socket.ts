@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 
 import { useRaceStore } from "./store";
+import type { PositionsSample } from "./positions";
 import type { ClientCommand, ServerMessage } from "./types";
 
 /** Códigos de fechamento definidos pelo backend: não adianta reconectar. */
@@ -26,8 +27,12 @@ function socketUrl(roomId: string): string {
  * - Queda de conexão: reconecta com backoff exponencial (0,5 s até 10 s). A nova conexão
  *   recebe um snapshot novo, então nada se perde.
  */
-export function useRaceSocket(roomId: string) {
+export function useRaceSocket(roomId: string, onPositions?: (samples: PositionsSample[]) => void) {
   const socket = useRef<WebSocket | null>(null);
+  const positionsHandler = useRef(onPositions);
+  useEffect(() => {
+    positionsHandler.current = onPositions;
+  }, [onPositions]);
 
   useEffect(() => {
     const { receive, setConnection, reset } = useRaceStore.getState();
@@ -44,8 +49,13 @@ export function useRaceSocket(roomId: string) {
         setConnection("open");
       };
       ws.onmessage = (event) => {
-        if (receive(JSON.parse(event.data) as ServerMessage)) {
+        const message = JSON.parse(event.data) as ServerMessage;
+        if (receive(message)) {
           ws.send(JSON.stringify({ cmd: "RESYNC" } satisfies ClientCommand));
+        }
+        // As amostras do mapa vão direto para o buffer, fora do React. Repetidas são ignoradas lá.
+        if (message.kind === "POSITIONS") {
+          positionsHandler.current?.(message.samples as PositionsSample[]);
         }
       };
       ws.onclose = (event) => {
