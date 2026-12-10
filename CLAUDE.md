@@ -25,7 +25,9 @@ Portas próprias, para não conflitar com outros projetos da máquina:
 
 ```bash
 docker compose up -d                          # TimescaleDB + Redis
-cd backend && ./mvnw spring-boot:run          # http://localhost:8090/actuator/health
+cd backend && PITWALL_ADMIN_TOKEN=<token> ./mvnw spring-boot:run   # http://localhost:8090/actuator/health
+# importar uma sessão (ex.: 9869 = corrida de Interlagos 2025):
+curl -X POST localhost:8090/api/admin/imports -H "Content-Type: application/json" -H "X-Admin-Token: <token>" -d '{"sessionKey":9869}'
 cd backend && ./mvnw verify                   # testes (Testcontainers, precisa de Docker)
 cd frontend && npm run dev                    # http://localhost:3001
 cd frontend && npm run lint && npm run build
@@ -36,5 +38,5 @@ cd frontend && npm run lint && npm run build
 - `domain` não depende de Spring nem de Redis. Código que depende do tempo recebe um `java.time.Clock`.
 - Esquema só por migração Flyway (`backend/src/main/resources/db/migration`). Nunca altere o banco à mão.
 - As imagens Docker do `docker-compose.yml` e do `TestcontainersConfiguration.java` devem ser as mesmas.
-- Commits no padrão Conventional Commits.
+- Commits no padrão Conventional Commits. **Não cite fases do plano na mensagem** (nada de "fase 1"); descreva a mudança em si.
 - Frontend: Next.js 16 (App Router). Leia `frontend/AGENTS.md` antes de mexer no frontend.

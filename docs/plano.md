@@ -175,15 +175,21 @@ O servidor envia atualizações o tempo todo, e o cliente também envia comandos
 **Como funciona:**
 
 1. Recebe um `session_key` (ex.: a corrida de Interlagos 2025).
-2. Busca os dados leves de uma vez: `drivers`, `laps`, `stints`, `pit`, `race_control`, `weather`.
-3. Busca os pesados (`location`, `intervals`, `position`, `car_data`) **em janelas de tempo**, por exemplo de 5 em 5 minutos, usando os filtros de data da API (`date>=...&date<...`).
-4. Respeita o rate limit com um **token bucket** local (ex.: Bucket4j ou implementação própria, que é um ótimo exercício).
-5. Em caso de erro 429 (too many requests) ou 5xx, faz **retry com backoff exponencial**.
-6. Registra o progresso na tabela `import_jobs` para **retomar de onde parou** se o processo cair.
+2. Busca os dados leves de uma vez: `drivers`, `laps`, `stints`, `pit`, `race_control`, `weather` e `position` (medido: cerca de 760 linhas por corrida, então é leve).
+3. Busca os pesados (`intervals`, `location`, `car_data`) **em janelas de 15 minutos**, usando os filtros de data da API em intervalo semiaberto (`date>=início&date<fim`): janelas vizinhas não se sobrepõem nem deixam buracos. O intervalo importado vai de **60 min antes** do início oficial a **30 min depois** do fim, porque os dados começam antes da largada (saída dos boxes, volta de apresentação).
+4. Respeita o rate limit com um limitador de **janela deslizante** próprio (`SlidingWindowRateLimiter`), com dois limites: 3 por segundo e 30 por minuto.
+5. Em caso de erro 429 (too many requests), 5xx, timeout ou falha de rede, faz **retry com backoff exponencial**, respeitando o header `Retry-After`. Outros erros 4xx falham na hora.
+6. Registra o progresso na tabela `import_jobs` (etapa atual e início da próxima janela) para **retomar de onde parou** se o processo cair.
+
+**Por que janela deslizante, e não token bucket:** um token bucket de 30 fichas que começa cheio e repõe 0,5 ficha/s permite cerca de 55 requisições no primeiro minuto (as 30 da rajada mais a reposição). A OpenF1 limita "30 por minuto", e a janela deslizante (guardar o instante das últimas N requisições) garante isso em **qualquer** intervalo de 60 s.
+
+**Particularidade da OpenF1:** consulta sem dados responde **404 com `"No results found."`**, não uma lista vazia. O cliente trata esse caso como lista vazia; qualquer outro 404 é erro.
+
+**Volume medido** (Interlagos 2025): `location` de 15 min com todos os pilotos ≈ 69 mil registros (8,8 MB). Uma corrida inteira custa cerca de 50 requisições, ou 2 a 3 minutos de import respeitando o limite.
 
 **Conceitos que você vai praticar:** idempotência (rodar o import duas vezes não duplica dados; use `ON CONFLICT DO NOTHING` com chave natural), rate limiting, retry, jobs retomáveis.
 
-**Gatilho:** endpoint administrativo `POST /api/admin/imports {sessionKey}` e, opcionalmente, um comando de linha de comando.
+**Gatilho:** endpoint administrativo `POST /api/admin/imports {sessionKey}`, protegido pelo header `X-Admin-Token`. Responde `202 Accepted` e o import roda numa virtual thread; o progresso é consultado em `GET /api/admin/imports/{id}`. Se já existe import ativo da sessão, devolve o mesmo job; se o último falhou, retoma de onde parou. Ao iniciar, a aplicação retoma sozinha os jobs que ficaram `PENDING` ou `RUNNING`.
  
 
 ### 4.2 Motor de Replay (`replay`)
@@ -569,7 +575,7 @@ pitwall/
 | Banco | **TimescaleDB 2.32** (Postgres 18) | Ver seção 3.4 |
 | Migrações | Flyway | Esquema versionado |
 | HTTP client | `RestClient` (Spring 6.1+) | API síncrona moderna, combina com virtual threads |
-| Rate limit | Bucket4j ou implementação própria | Token bucket |
+| Rate limit | Implementação própria | Janela deslizante (ver seção 4.1) |
 | Tempo real | Spring WebSocket (puro ou STOMP, a decidir) | Ver seção 3.5 |
 | Testes | JUnit 5, AssertJ, Testcontainers, WireMock | |
 | Frontend | **Next.js + TypeScript + Tailwind** | Sua stack atual |
@@ -596,9 +602,9 @@ Cada fase termina com **algo funcionando + commit + uma linha no README**. Não 
 ### Fase 1 — Importador (3–5 dias)
 
 - Cliente da OpenF1 com `RestClient`.
-- Rate limiter (token bucket) + retry com backoff.
-- Import de `sessions`, `drivers`, `laps`, `stints`, `pit`, `race_control`, `weather`.
-- Import em janelas de tempo de `location`, `intervals` e `position`.
+- Rate limiter (janela deslizante) + retry com backoff.
+- Import de `sessions`, `drivers`, `laps`, `stints`, `pit`, `race_control`, `weather` e `position`.
+- Import em janelas de tempo de `intervals`, `location` e `car_data`.
 - Tabela `import_jobs` com retomada.
 - Testes com WireMock (incluindo 429) e Testcontainers.
 - ✅ **Pronto quando:** uma corrida inteira está no banco, rodar o import de novo não duplica nada e matar o processo no meio e reiniciar continua de onde parou.
@@ -666,7 +672,7 @@ Cada fase termina com **algo funcionando + commit + uma linha no README**. Não 
 | Risco | Mitigação |
 |---|---|
 | **Marca registrada** ("F1", "Formula 1", logos) | Nome do projeto sem essas marcas. Sem logos oficiais. Aviso no rodapé e no README: "projeto não oficial, sem afiliação com a Fórmula 1; dados via OpenF1". |
-| **Rate limit da OpenF1** | Importador com token bucket, cache local e nunca chamar a API a partir do replay |
+| **Rate limit da OpenF1** | Importador com limitador de janela deslizante, dados guardados no banco e nunca chamar a API a partir do replay |
 | **Mudança na API / plano gratuito** | Camada de cliente isolada (adapter). Dados já importados continuam funcionando |
 | **Dados com buracos** (piloto sem `location` por alguns segundos, volta sem tempo) | Tratar nulos explicitamente; o frontend mantém a última posição conhecida |
 | **Memória no replay** | Leitura em lotes/cursor, nunca a corrida inteira em memória |
