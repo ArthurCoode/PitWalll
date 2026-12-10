@@ -162,7 +162,7 @@ O servidor envia atualizações o tempo todo, e o cliente também envia comandos
 
 **Alternativa:** Server-Sent Events (SSE) para os dados + REST para os comandos. É mais simples e passa melhor por proxies, mas seriam dois canais. Fica como opção se o WebSocket der problema no deploy.
 
-**Decisão pendente:** WebSocket puro ou com STOMP. STOMP traz roteamento por destino (`/topic/rooms/{id}`) pronto no Spring, mas adiciona um protocolo a mais no cliente. Decidir antes da Fase 4 e registrar num ADR.
+**Decisão:** WebSocket puro, sem STOMP ([ADR 0004](decisoes/0004-websocket-puro.md)). A sala vem na URL (`/ws/rooms/{roomId}`), o protocolo é pequeno e o navegador usa a API nativa.
 
 ---
 
@@ -304,6 +304,17 @@ Depois de atualizar o estado, o processador publica uma **atualização compacta
 - **Número de sequência (`seq`):** existe uma condição de corrida entre ler o snapshot e começar a receber deltas, e o cliente pode perder um delta ou aplicar o mesmo duas vezes. Por isso o estado da sala tem um `seq` que sobe a cada atualização, o snapshot informa o `seq` em que foi tirado e cada delta leva o seu. O cliente descarta todo delta com `seq` menor ou igual ao do snapshot e, se perceber um buraco na sequência, pede um novo snapshot.
 - Recebe os comandos do cliente (play, pause, velocidade, seek) e repassa ao Motor de Replay.
 
+**Como foi implementado:**
+
+- **Uma leitura por sala:** um `RoomChannel` por sala com clientes lê `pitwall:updates:{salaId}` com `XREAD` simples (sem consumer group, porque toda instância precisa de todas as atualizações e nada precisa de ACK) e repassa a todos os navegadores. Ele nasce na primeira conexão e para quando a última sai.
+- **Snapshot sem buraco e sem duplicata:** o cliente é registrado em modo "aguardando snapshot" **antes** de o snapshot ser lido. Tudo o que chega nesse meio-tempo fica guardado; ao enviar o snapshot (tirado no `seq` S), só saem os deltas guardados com `seq > S`. Mensagens de controle (`REPLAY_STATUS`, `ERROR`) também esperam: a primeira mensagem de toda conexão é sempre o `SNAPSHOT`.
+- **Status do replay:** enviado logo após cada comando e a cada 1 s (cobre o tempo virtual e comandos vindos do REST).
+- **Cliente lento:** `ConcurrentWebSocketSessionDecorator` com limite de 5 s por envio e 1 MB de buffer; acima disso a conexão cai, e o navegador reconecta recebendo um snapshot novo.
+- **Códigos de fechamento:** `4404` (sala não existe) e `4410` (sala encerrada); nos dois o navegador não tenta reconectar.
+- **Origem:** só as origens de `PITWALL_ALLOWED_ORIGINS` abrem o WebSocket.
+- **Estado de partida:** ao iniciar, a sala publica o último valor de posição, intervalo e clima até aquele instante. O grid de largada é registrado na OpenF1 cerca de uma hora antes da corrida, fora da janela do replay; sem isso a classificação ficaria vazia até a primeira ultrapassagem. O SEEK (Fase 7) usa o mesmo mecanismo.
+- **Throttling de `POSITIONS`:** ainda não. Hoje sai um lote por lote processado (~100 ms); o agrupamento em 250 ms entra com o mapa (Fase 5).
+
 **Throttling para posições do mapa:** o `location` chega a cerca de 3,7 Hz por carro. O gateway agrupa as posições de todos os carros em **uma mensagem a cada 250 ms** de tempo real, em vez de dezenas de mensagens por segundo. O frontend **interpola** entre os pontos para o movimento ficar suave (seção 6.3).
 
 **Cuidado em velocidades altas:** a 10x, 250 ms de tempo real são 2,5 s de corrida, ou 150 a 200 m de pista. Se o lote levar só a última posição de cada carro, a interpolação em linha reta atravessa as curvas por dentro. Por isso o lote leva **todas as amostras do intervalo, cada uma com seu tempo virtual**, e o frontend interpola ao longo delas.
@@ -316,6 +327,7 @@ Para tudo que não é tempo real.
 | Método | Rota | Descrição |
 |---|---|---|
 | `GET` | `/api/meetings?year=2025` | Lista os GPs |
+| `GET` | `/api/sessions` | Sessões no banco, mais recentes primeiro, com `imported` e `totalLaps` (implementada; o filtro por GP vem depois) |
 | `GET` | `/api/sessions?meetingKey=...` | Sessões de um GP, indicando quais já foram importadas |
 | `GET` | `/api/sessions/{sessionKey}/drivers` | Pilotos da sessão |
 | `GET` | `/api/sessions/{sessionKey}/track` | Contorno da pista (para desenhar o mapa) |
@@ -385,7 +397,10 @@ Tipos: `POSITION`, `INTERVAL`, `LOCATION`, `LAP_COMPLETED`, `STINT_STARTED`, `PI
 { "cmd": "SPEED", "value": 5 }
 { "cmd": "SEEK", "lap": 40 }
 { "cmd": "FOCUS", "driverNumber": 5 }
+{ "cmd": "RESYNC" }
 ```
+
+`RESYNC` pede um snapshot novo (o cliente detectou um buraco no `seq`). Comando inválido ou JSON malformado não derruba a conexão: o servidor responde `{ "v": 1, "kind": "ERROR", "message": "..." }`.
 
 Nota: `DRIVER_UPDATE` envia **só os campos que mudaram** (delta). Isso reduz bastante o tráfego e é um bom ponto para explicar no README.
 

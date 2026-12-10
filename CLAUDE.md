@@ -30,7 +30,7 @@ cd backend && PITWALL_ADMIN_TOKEN=<token> ./mvnw spring-boot:run   # http://loca
 curl -X POST localhost:8090/api/admin/imports -H "Content-Type: application/json" -H "X-Admin-Token: <token>" -d '{"sessionKey":9869}'
 cd backend && ./mvnw verify                   # testes (Testcontainers, precisa de Docker)
 cd frontend && npm run dev                    # http://localhost:3001
-cd frontend && npm run lint && npm run build
+cd frontend && npm run lint && npm test && npm run build
 ```
 
 ## Convenções
