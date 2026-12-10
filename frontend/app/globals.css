@@ -1,24 +1,48 @@
 @import "tailwindcss";
 
 /*
- * Tokens provisórios da Fase 0, seguindo docs/plano.md (seção 6.4):
- * tema escuro de engenharia, números em fonte monoespaçada e uma cor de destaque.
- * A paleta definitiva será proposta antes da Fase 4.
+ * Identidade visual (docs/plano.md, seção 6.4): tema escuro de engenharia, números em fonte
+ * monoespaçada e uma cor de destaque. Cores de pneu e de bandeira seguem o padrão visual de corrida.
  */
 :root {
   --background: #0b0d10;
   --surface: #14181d;
+  --surface-2: #1a1f25;
+  --line: #242b33;
   --foreground: #e6e8eb;
   --muted: #8a929c;
   --accent: #19c3a6;
+
+  /* Tempos: melhor da corrida (roxo) e melhor pessoal (verde) */
+  --session-best: #b36bff;
+  --personal-best: #3fcf6e;
+
+  /* Pneus */
+  --tyre-soft: #ef3340;
+  --tyre-medium: #f5c518;
+  --tyre-hard: #f2f2f2;
+  --tyre-inter: #3fcf6e;
+  --tyre-wet: #3b82f6;
+
+  /* Bandeiras */
+  --flag-green: #3fcf6e;
+  --flag-yellow: #f5c518;
+  --flag-red: #ef3340;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-session-best: var(--session-best);
+  --color-personal-best: var(--personal-best);
+  --color-flag-green: var(--flag-green);
+  --color-flag-yellow: var(--flag-yellow);
+  --color-flag-red: var(--flag-red);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-jetbrains-mono);
 }
@@ -26,4 +50,26 @@
 body {
   background: var(--background);
   color: var(--foreground);
+}
+
+/* Seta de ultrapassagem: aparece e some sozinha (a key do elemento reinicia a animação). */
+@keyframes move-fade {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.move-indicator {
+  animation: move-fade 5s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .move-indicator {
+    animation: none;
+    opacity: 0;
+  }
 }

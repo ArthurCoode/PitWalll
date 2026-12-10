@@ -1,13 +1,21 @@
+import { Suspense } from "react";
+
+import { SessionList, SessionListSkeleton } from "@/components/home/session-list";
+
 export default function Home() {
   return (
-    <main className="flex flex-1 items-center justify-center p-8">
-      <section className="w-full max-w-md rounded-lg bg-surface p-8">
-        <p className="font-mono text-sm uppercase tracking-widest text-accent">Fase 0</p>
-        <h1 className="mt-2 text-3xl font-semibold">Pit Wall</h1>
-        <p className="mt-3 text-muted">
-          Telemetria de corrida em tempo real. A fundação está pronta; o painel chega na Fase 4.
+    <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-12">
+      <header>
+        <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent">Pit Wall</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">Escolha uma corrida</h1>
+        <p className="mt-2 max-w-xl text-muted">
+          Cada replay roda numa sala própria: o backend reproduz os eventos no tempo da corrida e o painel recebe
+          as atualizações em tempo real.
         </p>
-      </section>
+      </header>
+      <Suspense fallback={<SessionListSkeleton />}>
+        <SessionList />
+      </Suspense>
     </main>
   );
 }
