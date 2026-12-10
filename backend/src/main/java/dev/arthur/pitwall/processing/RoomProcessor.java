@@ -68,6 +68,9 @@ final class RoomProcessor {
 		this.eventsKey = RedisKeys.events(roomId);
 	}
 
+	/** Momento (nanoTime) do último POSITIONS; nulo = ainda nenhum. */
+	private Long lastPositionsFlush;
+
 	void run(Sleeper sleeper) {
 		MDC.put("roomId", roomId.toString());
 		try {
@@ -86,6 +89,7 @@ final class RoomProcessor {
 					processed = 0;
 				}
 				if (processed == 0) {
+					flushPositionsIfDue();
 					sleeper.sleep(properties.pollInterval());
 				}
 			}
@@ -114,8 +118,30 @@ final class RoomProcessor {
 			ackIds.add(record.getId().getValue());
 			state.apply(parse(record));
 		}
-		store.commit(roomId, state, state.drain(), ackIds);
+		store.commit(roomId, state, state.drain(positionsDue()), ackIds);
 		return records.size();
+	}
+
+	/**
+	 * Agrupamento das posições: no máximo um POSITIONS a cada {@code positionsInterval} de tempo real,
+	 * com todas as amostras do período. O resto do estado continua saindo a cada lote. As amostras
+	 * pendentes só existem em memória: se o processo cair, perdem-se no máximo 250 ms de posições,
+	 * que não fazem parte do snapshot.
+	 */
+	private boolean positionsDue() {
+		long now = System.nanoTime();
+		if (lastPositionsFlush == null || now - lastPositionsFlush >= properties.positionsInterval().toNanos()) {
+			lastPositionsFlush = now;
+			return true;
+		}
+		return false;
+	}
+
+	/** Sem eventos novos (ex.: sala pausada), envia as amostras que ficaram para trás. */
+	void flushPositionsIfDue() {
+		if (state.hasPendingPositions() && positionsDue()) {
+			store.commit(roomId, state, state.drain(true), List.of());
+		}
 	}
 
 	/**

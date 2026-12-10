@@ -106,6 +106,20 @@ class RaceStateTest {
 			.containsEntry("interval", 21.9);
 	}
 
+	@Test
+	void positionsAccumulateUntilTheNextPositionsMessage() {
+		state.apply(event("LOCATION", 1, T0, Map.of("x", 10, "y", 20)));
+		assertThat(state.drain(false).messages()).isEmpty();
+		state.apply(event("LOCATION", 1, T0.plusMillis(270), Map.of("x", 15, "y", 25)));
+
+		List<Map<String, Object>> messages = state.drain(true).messages();
+
+		assertThat(messages).hasSize(1);
+		assertThat(messages.getFirst()).containsEntry("kind", "POSITIONS");
+		assertThat((List<?>) messages.getFirst().get("samples")).hasSize(2);
+		assertThat(state.hasPendingPositions()).isFalse();
+	}
+
 	private void completeLap(int driver, int lap, double seconds) {
 		Instant end = T0.plusSeconds(75L * lap);
 		state.apply(event("LAP_COMPLETED", driver, end,

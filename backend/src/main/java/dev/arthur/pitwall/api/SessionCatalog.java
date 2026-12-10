@@ -2,6 +2,7 @@ package dev.arthur.pitwall.api;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -15,6 +16,13 @@ class SessionCatalog {
 	}
 
 	record DriverInfo(int driverNumber, String acronym, String fullName, String teamName, String teamColour) {
+	}
+
+	record TrackPoint(int x, int y) {
+	}
+
+	/** Contorno da pista: as posições de um carro ao longo de uma volta limpa. */
+	record Track(int sessionKey, int driverNumber, int lapNumber, List<TrackPoint> points) {
 	}
 
 	private final JdbcClient jdbc;
@@ -43,6 +51,42 @@ class SessionCatalog {
 			.param(sessionKey)
 			.query(Boolean.class)
 			.single();
+	}
+
+	/**
+	 * A volta de referência é a mais rápida da corrida (fora a volta 1 e as de saída dos boxes): a
+	 * mais rápida nunca é sob safety car nem tem pit stop, então o traçado é o da pista. Pontos em
+	 * (0, 0) são falhas de leitura da OpenF1 e ficam de fora.
+	 */
+	Optional<Track> track(int sessionKey) {
+		record Row(int driverNumber, int lapNumber, int x, int y) {
+		}
+		List<Row> rows = jdbc.sql("""
+				WITH ref AS (
+				  SELECT driver_number, lap_number, date_start,
+				         date_start + make_interval(secs => lap_duration::float8) AS date_end
+				    FROM laps
+				   WHERE session_key = :sk AND lap_number > 1 AND lap_duration IS NOT NULL
+				     AND date_start IS NOT NULL AND NOT coalesce(is_pit_out_lap, false)
+				   ORDER BY lap_duration
+				   LIMIT 1
+				)
+				SELECT r.driver_number, r.lap_number, c.x, c.y
+				  FROM ref r
+				  JOIN car_location c ON c.session_key = :sk AND c.driver_number = r.driver_number
+				                     AND c.ts >= r.date_start AND c.ts <= r.date_end
+				 WHERE NOT (c.x = 0 AND c.y = 0)
+				 ORDER BY c.ts
+				""")
+			.param("sk", sessionKey)
+			.query((rs, i) -> new Row(rs.getInt("driver_number"), rs.getInt("lap_number"), rs.getInt("x"),
+					rs.getInt("y")))
+			.list();
+		if (rows.isEmpty()) {
+			return Optional.empty();
+		}
+		return Optional.of(new Track(sessionKey, rows.getFirst().driverNumber(), rows.getFirst().lapNumber(),
+				rows.stream().map(r -> new TrackPoint(r.x(), r.y())).toList()));
 	}
 
 	List<DriverInfo> drivers(int sessionKey) {

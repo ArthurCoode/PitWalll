@@ -10,6 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param updatesMaxLength tamanho aproximado máximo do stream de atualizações
  * @param paceWindow quantas voltas entram no ritmo recente
  * @param fuelEffectPerLap ganho por volta pela queima de combustível, usado na degradação
+ * @param positionsInterval intervalo mínimo (tempo real) entre duas mensagens POSITIONS
  */
 @ConfigurationProperties("pitwall.processing")
 public record ProcessingProperties(
@@ -17,5 +18,5 @@ public record ProcessingProperties(
 		Duration pollInterval,
 		long updatesMaxLength,
 		int paceWindow,
-		double fuelEffectPerLap) {
+		double fuelEffectPerLap, Duration positionsInterval) {
 }

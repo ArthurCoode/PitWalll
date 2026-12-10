@@ -60,6 +60,12 @@ class SessionApiTest {
 		assertThat(drivers).extracting(d -> d.get("driverNumber")).containsExactly(1, 4, 16);
 		assertThat(drivers.getFirst()).containsKeys("acronym", "teamColour");
 
+		Map<String, Object> track = http().get().uri("/api/sessions/{key}/track", SESSION).retrieve().body(Map.class);
+		assertThat(track).containsKeys("driverNumber", "lapNumber");
+		assertThat((List<?>) track.get("points")).isNotEmpty();
+		assertThat(http().get().uri("/api/sessions/999999/track").retrieve().toBodilessEntity().getStatusCode().value())
+			.isEqualTo(404);
+
 		assertThat(http().get().uri("/api/sessions/999999/drivers").retrieve().toBodilessEntity().getStatusCode().value())
 			.isEqualTo(404);
 	}

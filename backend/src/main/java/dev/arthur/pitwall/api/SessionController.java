@@ -23,6 +23,12 @@ class SessionController {
 		return catalog.sessions();
 	}
 
+	@GetMapping("/{sessionKey}/track")
+	SessionCatalog.Track track(@PathVariable int sessionKey) {
+		return catalog.track(sessionKey)
+			.orElseThrow(() -> new ResourceNotFoundException("Sem dados de posição para a sessão " + sessionKey));
+	}
+
 	@GetMapping("/{sessionKey}/drivers")
 	List<SessionCatalog.DriverInfo> drivers(@PathVariable int sessionKey) {
 		if (!catalog.exists(sessionKey)) {

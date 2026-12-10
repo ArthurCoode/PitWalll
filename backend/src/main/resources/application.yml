@@ -69,6 +69,8 @@ pitwall:
     pace-window: 5
     # Ganho de tempo por volta pela queima de combustível (s), usado na degradação do pneu.
     fuel-effect-per-lap: 0.04
+    # Posições do mapa: no máximo uma mensagem POSITIONS por intervalo (tempo real), com todas as amostras.
+    positions-interval: 250ms
   realtime:
     # Origens que podem abrir o WebSocket. Em produção, o domínio do frontend.
     allowed-origins: ${PITWALL_ALLOWED_ORIGINS:http://localhost:3001}

@@ -137,6 +137,19 @@ final class RaceState {
 	 * devolve as mensagens na ordem em que devem ser publicadas.
 	 */
 	Batch drain() {
+		return drain(true);
+	}
+
+	/** Há amostras de posição esperando o próximo envio de POSITIONS. */
+	boolean hasPendingPositions() {
+		return !positionSamples.isEmpty();
+	}
+
+	/**
+	 * @param includePositions se falso, as amostras de posição continuam acumulando para o próximo
+	 *     POSITIONS (o processador limita a uma mensagem a cada 250 ms de tempo real)
+	 */
+	Batch drain(boolean includePositions) {
 		if (metricsDirty) {
 			recomputeMetrics();
 			metricsDirty = false;
@@ -166,7 +179,7 @@ final class RaceState {
 			}
 		}
 
-		if (!positionSamples.isEmpty()) {
+		if (includePositions && !positionSamples.isEmpty()) {
 			List<Map<String, Object>> samples = new ArrayList<>();
 			positionSamples.forEach((t, cars) -> samples.add(Map.of("t", t.toString(), "cars", cars)));
 			messages.add(message("POSITIONS", Map.of("samples", samples)));
