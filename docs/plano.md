@@ -282,6 +282,17 @@ Exemplo do problema que isso evita: incrementar `pit_stops` duas vezes para o me
 Tudo isso em **classes puras de domínio**, sem dependência de Spring ou Redis. Isso facilita muito os testes (seção 8).
 
 Depois de atualizar o estado, o processador publica uma **atualização compacta** no stream `pitwall:updates:{salaId}`.
+
+**Como foi implementado:**
+
+- **Ciclo de vida:** ao abrir uma sala, o replay publica um evento da aplicação (`RoomOpened`); o processamento ouve e inicia um consumidor numa virtual thread. Ao fechar (`RoomClosed`), o consumidor para **antes** de as chaves serem apagadas. Se os módulos virarem serviços separados, esse aviso passa a ser um stream de controle.
+- **Lote atômico:** o consumidor lê até 500 eventos, aplica todos ao estado em memória e grava numa única transação **MULTI/EXEC**: campos do hash de estado + XADD das atualizações + XACK dos eventos. Ou tudo acontece, ou nada.
+- **Recuperação:** ao iniciar, o consumidor continua a numeração (`seq`, `lastEventId`) gravada no hash e reprocessa primeiro as mensagens pendentes. Depois de uma falha no meio do loop, também relê as pendentes, porque um `XREADGROUP` com `>` nunca as entregaria de novo.
+- **Leitura sem BLOCK:** o consumidor faz polling a cada 50 ms quando não há nada novo. Um `XREADGROUP ... BLOCK` prenderia a conexão compartilhada do Redis usada pelo resto da aplicação.
+- **Hash de estado** `pitwall:state:{salaId}`: campo `meta` (época, seq, último evento, tempo virtual, status da pista, clima) e um campo `driver:{n}` por piloto, em JSON. Só os pilotos que mudaram são regravados.
+- **Voltas representativas** (base do ritmo e da degradação): ficam fora a volta 1 (largada parada), as voltas de saída e de entrada dos boxes e as voltas que encostam num período de SC, VSC ou bandeira vermelha. Nos dados da OpenF1, o pit stop chega cerca de 20 s **depois** de terminar a volta de entrada, por isso a exclusão é avaliada a cada recálculo, e não quando a volta termina.
+- **Neutralização:** começa em `SAFETY CAR DEPLOYED`, `VIRTUAL SAFETY CAR DEPLOYED` ou bandeira vermelha, e termina em `SAFETY CAR IN THIS LAP`, `VIRTUAL SAFETY CAR ENDING` ou na bandeira verde de relargada.
+- **Ritmo** exige ao menos 3 voltas representativas; **degradação**, ao menos 4 no stint atual.
  
 
 ### 4.4 Gateway em tempo real (`realtime`)
@@ -363,6 +374,8 @@ Tipos: `POSITION`, `INTERVAL`, `LOCATION`, `LAP_COMPLETED`, `STINT_STARTED`, `PI
 - `epoch`: incrementado a cada SEEK. Mensagens de época anterior são descartadas (seção 4.2).
 - `seq`: crescente dentro da sala. O cliente descarta deltas com `seq` menor ou igual ao do snapshot (seção 4.4).
 - `POSITIONS` leva todas as amostras do intervalo, cada uma com seu tempo virtual `t` (seção 4.4).
+- Também existem `TRACK_STATUS` (`GREEN`, `SAFETY_CAR`, `SAFETY_CAR_ENDING`, `VIRTUAL_SAFETY_CAR`, `VIRTUAL_SAFETY_CAR_ENDING`, `RED_FLAG`, `CHEQUERED`) e `WEATHER`.
+- Campos de `DRIVER_UPDATE.changes`: `position`, `gapToLeader`, `interval`, `lapsDown`, `lap` (volta em andamento), `lastLap`, `bestLap`, `compound`, `tyreAge`, `stint`, `pitStops`, `pace`, `paceDelta`, `degradation`, `lapsToCatch`.
 
 ### Comandos do cliente
 
