@@ -8,6 +8,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 
 import dev.arthur.pitwall.ingestion.SessionNotFoundException;
 import dev.arthur.pitwall.ingestion.openf1.OpenF1Exception;
+import dev.arthur.pitwall.replay.InvalidSpeedException;
+import dev.arthur.pitwall.replay.RoomExceptions;
 
 /**
  * Converte exceções em respostas no formato Problem Details (RFC 9457). Estender
@@ -17,7 +19,7 @@ import dev.arthur.pitwall.ingestion.openf1.OpenF1Exception;
 @RestControllerAdvice
 class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
-	@ExceptionHandler({ ResourceNotFoundException.class, SessionNotFoundException.class })
+	@ExceptionHandler({ ResourceNotFoundException.class, SessionNotFoundException.class, RoomExceptions.RoomNotFound.class })
 	ProblemDetail notFound(RuntimeException e) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
 	}
@@ -38,6 +40,21 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(OpenF1Exception.class)
 	ProblemDetail upstream(OpenF1Exception e) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, "Falha ao consultar a OpenF1");
+	}
+
+	@ExceptionHandler({ InvalidCommandException.class, InvalidSpeedException.class })
+	ProblemDetail badRequest(RuntimeException e) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+	}
+
+	@ExceptionHandler(RoomExceptions.SessionNotAvailable.class)
+	ProblemDetail conflict(RuntimeException e) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+	}
+
+	@ExceptionHandler(RoomExceptions.TooManyRooms.class)
+	ProblemDetail tooManyRooms(RuntimeException e) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, e.getMessage());
 	}
 
 }

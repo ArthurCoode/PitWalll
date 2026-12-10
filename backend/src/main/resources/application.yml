@@ -52,3 +52,12 @@ pitwall:
     margin-before-start: 60m
     margin-after-end: 30m
     batch-size: 1000
+  replay:
+    # A cada tick (tempo real), cada sala publica os eventos até o tempo virtual atual.
+    tick-interval: 100ms
+    # O replay começa um pouco antes da largada oficial, para o grid se formar.
+    lead-in: 5m
+    max-step: 5s
+    max-rooms: 10
+    # ~50 mil eventos: cerca de 1 minuto de folga para os consumidores a 10x.
+    stream-max-length: 50000
