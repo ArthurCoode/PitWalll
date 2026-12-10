@@ -63,7 +63,7 @@ O agente pode executar comandos de inspeção:
 
 ```bash
 git status
-git branch
+git branch --list
 git branch -a
 git branch --show-current
 git branch -vv
@@ -78,13 +78,15 @@ git rev-parse
 git merge-base
 ```
 
+Use `git branch` apenas nas formas de listagem mostradas acima. Com argumentos, `git branch` cria, renomeia ou apaga branches (`-d`, `-D`, `-m`), o que está fora das operações permitidas.
+
 Também pode preparar alterações locais quando autorizado pela tarefa.
 
 Pode executar `git fetch` somente quando necessário para atualizar referências remotas, sem alterar arquivos de trabalho, e deve informar essa operação previamente.
 
-## 5. Operações proibidas sem autorização
+## 5. Operações que o agente nunca executa
 
-O agente NUNCA deve executar por conta própria:
+O agente NUNCA executa os comandos abaixo, nem quando Arthur pede a implementação de uma tarefa. Arthur executa manualmente:
 
 ```bash
 git commit
