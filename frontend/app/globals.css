@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+/*
+ * Tokens provisórios da Fase 0, seguindo docs/plano.md (seção 6.4):
+ * tema escuro de engenharia, números em fonte monoespaçada e uma cor de destaque.
+ * A paleta definitiva será proposta antes da Fase 4.
+ */
+:root {
+  --background: #0b0d10;
+  --surface: #14181d;
+  --foreground: #e6e8eb;
+  --muted: #8a929c;
+  --accent: #19c3a6;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-jetbrains-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}

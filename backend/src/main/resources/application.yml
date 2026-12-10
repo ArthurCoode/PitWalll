@@ -1,0 +1,31 @@
+server:
+  port: ${SERVER_PORT:8090}
+
+spring:
+  application:
+    name: pitwall
+  threads:
+    virtual:
+      enabled: true
+  # Os valores padrão abaixo servem só para o ambiente local do docker-compose.
+  # Em qualquer outro ambiente, defina as variáveis (ver .env.example na raiz).
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5442/pitwall}
+    username: ${DB_USER:pitwall}
+    password: ${DB_PASSWORD:pitwall}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6389}
+  flyway:
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
