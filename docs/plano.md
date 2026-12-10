@@ -212,6 +212,16 @@ A cada *tick* (ex.: a cada 100 ms), o motor:
 
 **Streams com tamanho limitado:** todo `XADD` usa `MAXLEN ~ N`, e os streams e o estado da sala são apagados quando ela fecha (ou expiram por TTL quando ficam ociosos). A 10x, uma corrida passaria de 1 milhão de entradas no stream e encheria a memória de um VPS pequeno.
 
+**Como foi implementado:**
+
+- O replay começa **5 minutos antes** da largada oficial (`lead-in`), para o grid se formar, e termina no fim oficial da sessão.
+- Cada tick lê o intervalo `(cursor, tempo_virtual]`, semiaberto à esquerda: o fim de um tick é o começo exclusivo do próximo, então nenhum evento sai duas vezes nem é pulado.
+- Se o relógio avançou muito (pausa longa do processo, velocidade alta), a leitura é feita em trechos de no máximo **5 s de corrida** (`max-step`), o que limita a memória por tick.
+- Uma única consulta `UNION ALL` transforma as tabelas em eventos e monta o payload em JSON no próprio banco. A ordem é total (`ts`, tipo, piloto), o que deixa o replay determinístico. Medido em Interlagos: 0,08 ms por janela de 1 s, usando o índice de tempo que o TimescaleDB cria em cada hypertable.
+- `LAP_COMPLETED` usa `date_start + lap_duration`; `STINT_STARTED` usa o início da volta em que o stint começa.
+- `car_data` ainda não entra no replay: só será publicado para o piloto em foco, na fase de telemetria detalhada.
+- As salas vivem na memória da instância. Ao iniciar, a aplicação apaga os streams `pitwall:events:*` que sobraram de uma queda. Ao fechar uma sala, o loop para **antes** de o stream ser apagado; na ordem inversa, um último XADD recriaria o stream.
+
 **Comandos suportados:**
 
 | Comando | Efeito |
@@ -299,8 +309,12 @@ Para tudo que não é tempo real.
 | `GET` | `/api/sessions/{sessionKey}/drivers` | Pilotos da sessão |
 | `GET` | `/api/sessions/{sessionKey}/track` | Contorno da pista (para desenhar o mapa) |
 | `GET` | `/api/sessions/{sessionKey}/laps?driver=44` | Voltas de um piloto (gráficos) |
-| `POST` | `/api/rooms` | Cria uma sala de replay `{sessionKey, speed}` e retorna `roomId` |
-| `GET` | `/api/rooms/{roomId}/state` | Snapshot atual (fallback sem WebSocket) |
+| `POST` | `/api/rooms` | Cria uma sala de replay pausada `{sessionKey, speed}` e retorna o status com o `id` |
+| `GET` | `/api/rooms` | Lista as salas abertas |
+| `GET` | `/api/rooms/{roomId}` | Status do replay: tocando, velocidade, tempo virtual, época |
+| `POST` | `/api/rooms/{roomId}/commands` | Mesmo formato dos comandos do WebSocket (`{"cmd": "SPEED", "value": 5}`); útil para depuração e como fallback |
+| `DELETE` | `/api/rooms/{roomId}` | Encerra a sala e apaga o stream |
+| `GET` | `/api/rooms/{roomId}/state` | Snapshot da corrida (fallback sem WebSocket); depende do estado da seção 4.3 |
 | `POST` | `/api/admin/imports` | Dispara a importação de uma sessão |
 | `GET` | `/api/admin/imports/{id}` | Progresso da importação |
 
