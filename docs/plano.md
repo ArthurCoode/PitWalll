@@ -313,7 +313,7 @@ Depois de atualizar o estado, o processador publica uma **atualização compacta
 - **Códigos de fechamento:** `4404` (sala não existe) e `4410` (sala encerrada); nos dois o navegador não tenta reconectar.
 - **Origem:** só as origens de `PITWALL_ALLOWED_ORIGINS` abrem o WebSocket.
 - **Estado de partida:** ao iniciar, a sala publica o último valor de posição, intervalo e clima até aquele instante. O grid de largada é registrado na OpenF1 cerca de uma hora antes da corrida, fora da janela do replay; sem isso a classificação ficaria vazia até a primeira ultrapassagem. O SEEK (Fase 7) usa o mesmo mecanismo.
-- **Throttling de `POSITIONS`:** ainda não. Hoje sai um lote por lote processado (~100 ms); o agrupamento em 250 ms entra com o mapa (Fase 5).
+- **Throttling de `POSITIONS`:** feito no processador, não no gateway. Agrupar no gateway quebraria a sequência de `seq` (o cliente veria buracos). O processador envia no máximo um `POSITIONS` a cada 250 ms de tempo real (`pitwall.processing.positions-interval`); as amostras do período ficam em memória até lá. Se o processo cair, perdem-se no máximo 250 ms de posições, que não fazem parte do snapshot.
 
 **Throttling para posições do mapa:** o `location` chega a cerca de 3,7 Hz por carro. O gateway agrupa as posições de todos os carros em **uma mensagem a cada 250 ms** de tempo real, em vez de dezenas de mensagens por segundo. O frontend **interpola** entre os pontos para o movimento ficar suave (seção 6.3).
 
@@ -453,6 +453,18 @@ Nota: `DRIVER_UPDATE` envia **só os campos que mudaram** (delta). Isso reduz ba
 3. **Carros:** um círculo por piloto, na cor da equipe (vem em `/drivers`), com o número.
 4. **Interpolação:** as posições chegam a cada 250 ms, com todas as amostras do intervalo. Com `requestAnimationFrame`, o frontend reproduz as amostras no tempo virtual e interpola linearmente **entre amostras consecutivas**, não entre o primeiro e o último ponto do lote. Sem isso, os carros "teleportam" em 1x e cortam curvas em 5x e 10x. Evolução opcional: projetar cada posição sobre o contorno da pista.
 5. Clicar num carro = `FOCUS` naquele piloto.
+
+**Como foi implementado:**
+
+- **Contorno:** `GET /api/sessions/{key}/track` devolve os pontos da **volta mais rápida** da corrida (fora a volta 1 e as de saída dos boxes). A mais rápida nunca é sob safety car nem tem pit stop, então o traçado é o da pista. Pontos em (0, 0) são falhas de leitura e ficam de fora. Em Interlagos 2025: volta 59 do Albon, 276 pontos, consulta de 15 ms.
+- **Normalização:** o `viewBox` usa as coordenadas da própria OpenF1 com margem de 6%, e o y é invertido (na OpenF1 ele cresce para cima). A proporção é mantida sem converter escala.
+- **Fora do React:** as amostras vão do WebSocket direto para um `PositionBuffer` (por carro, em ordem de tempo), e um laço de `requestAnimationFrame` move cada carro com `setAttribute("transform")`. Sessenta quadros por segundo não viram sessenta renders.
+- **Relógio de reprodução:** desenha um pouco atrás da amostra mais recente (600 ms reais, ou seja, 6 s de corrida a 10x), para sempre ter duas amostras entre as quais interpolar. Anda na velocidade do replay, corrige a deriva aos poucos, nunca passa da última amostra e pula direto quando a diferença é grande (reconexão, SEEK).
+- **Medição real (Interlagos, no navegador):**
+  - em 1x, todo carro em movimento fica a no máximo 1,1 m do traçado e anda no máximo cerca de 1 m por quadro, sem travadas;
+  - em 10x, 95% das posições ficam a menos de 1 m do traçado (máximo 3 m; o carro no pit lane sai do traçado, como deveria);
+  - ritmo de mais de 120 quadros por segundo.
+- **Foco:** clicar num carro ou numa linha da tabela destaca o piloto nos dois lugares. Por enquanto só no navegador; o comando `FOCUS` no servidor fica para a telemetria do piloto em foco.
 
 **Biblioteca de gráficos:** Recharts ou visx para o gráfico de tempos de volta. O mapa fica em SVG puro, sem biblioteca, porque é simples e mostra domínio.
  
