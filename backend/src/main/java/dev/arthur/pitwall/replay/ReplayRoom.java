@@ -47,6 +47,8 @@ public final class ReplayRoom {
 
 	private volatile boolean finished;
 
+	private boolean baselinePublished;
+
 	public ReplayRoom(UUID id, int sessionKey, Instant start, Instant end, VirtualClock clock,
 			ReplayEventRepository events, EventPublisher publisher, Duration maxStep) {
 		this.id = id;
@@ -67,8 +69,14 @@ public final class ReplayRoom {
 		if (finished) {
 			return 0;
 		}
-		Instant target = min(clock.now(), end);
 		int published = 0;
+		if (!baselinePublished) {
+			List<ReplayEvent> baseline = events.findBaseline(sessionKey, epoch, cursor);
+			publisher.publish(id, baseline);
+			published += baseline.size();
+			baselinePublished = true;
+		}
+		Instant target = min(clock.now(), end);
 		while (cursor.isBefore(target)) {
 			Instant stepEnd = min(cursor.plus(maxStep), target);
 			List<ReplayEvent> batch = events.findBetween(sessionKey, epoch, cursor, stepEnd);

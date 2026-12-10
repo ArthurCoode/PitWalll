@@ -109,6 +109,25 @@ public class RoomService {
 		return room.status();
 	}
 
+	/**
+	 * Executa um comando do contrato ({@code PLAY}, {@code PAUSE}, {@code SPEED}). É a mesma regra
+	 * para o REST e para o WebSocket.
+	 */
+	public ReplayRoom.Status execute(UUID id, String cmd, Integer value) {
+		return switch (cmd == null ? "" : cmd) {
+			case "PLAY" -> play(id);
+			case "PAUSE" -> pause(id);
+			case "SPEED" -> {
+				if (value == null) {
+					throw new RoomExceptions.InvalidCommand("SPEED exige o campo value");
+				}
+				yield setSpeed(id, value);
+			}
+			case "SEEK", "FOCUS" -> throw new RoomExceptions.InvalidCommand(cmd + " ainda não é suportado");
+			default -> throw new RoomExceptions.InvalidCommand("Comando desconhecido: " + cmd);
+		};
+	}
+
 	public Collection<ReplayRoom.Status> list() {
 		return rooms.values().stream().map(r -> r.room().status()).toList();
 	}

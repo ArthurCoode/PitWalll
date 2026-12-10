@@ -64,13 +64,28 @@ class ReplayRoomIntegrationTest {
 	private final MutableClock real = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
 
 	@Test
-	void publishesNothingWhilePaused() {
+	void pausedRoomPublishesOnlyTheStartingState() {
 		ReplayRoom room = newRoom(1);
 
 		real.advance(Duration.ofMinutes(10));
 
+		int baseline = events.findBaseline(SESSION_KEY, 0, START).size();
+		assertThat(room.tick()).isEqualTo(baseline);
 		assertThat(room.tick()).isZero();
-		assertThat(stream(room)).isEmpty();
+		assertThat(stream(room)).hasSize(baseline);
+	}
+
+	@Test
+	void startingStateCarriesTheLastValueOfEachDriverBeforeTheWindow() {
+		List<ReplayEvent> baseline = events.findBaseline(SESSION_KEY, 0, START);
+
+		// Um evento por piloto para posição e intervalo, mais o último clima; tudo antes do início.
+		assertThat(baseline).filteredOn(e -> e.type().equals("POSITION"))
+			.extracting(ReplayEvent::driverNumber)
+			.containsExactlyInAnyOrder(1, 4, 16);
+		assertThat(baseline).filteredOn(e -> e.type().equals("INTERVAL")).hasSize(3);
+		assertThat(baseline).filteredOn(e -> e.type().equals("WEATHER")).hasSize(1);
+		assertThat(baseline).allSatisfy(e -> assertThat(e.ts()).isBeforeOrEqualTo(START));
 	}
 
 	@Test
@@ -82,9 +97,10 @@ class ReplayRoomIntegrationTest {
 
 		int published = room.tick();
 
+		int baseline = events.findBaseline(SESSION_KEY, 0, START).size();
 		List<ReplayEvent> expected = events.findBetween(SESSION_KEY, 0, START, START.plus(Duration.ofMinutes(10)));
 		List<Map<String, Object>> streamed = stream(room);
-		assertThat(published).isEqualTo(expected.size()).isPositive();
+		assertThat(published).isEqualTo(baseline + expected.size()).isGreaterThan(baseline);
 		assertThat(streamed).extracting(e -> e.get("ts")).isSortedAccordingTo((a, b) -> ((String) a).compareTo((String) b));
 		assertThat(streamed).extracting(e -> e.get("type")).contains("LOCATION", "INTERVAL", "WEATHER", "RACE_CONTROL", "POSITION");
 	}
@@ -115,7 +131,8 @@ class ReplayRoomIntegrationTest {
 		room.tick();
 
 		assertThat(room.status().virtualTime()).isEqualTo(START.plusSeconds(60));
-		assertThat(stream(room)).hasSize(events.findBetween(SESSION_KEY, 0, START, START.plusSeconds(60)).size());
+		assertThat(stream(room)).hasSize(events.findBaseline(SESSION_KEY, 0, START).size()
+				+ events.findBetween(SESSION_KEY, 0, START, START.plusSeconds(60)).size());
 	}
 
 	@Test

@@ -131,9 +131,13 @@ public class FakeOpenF1Api implements OpenF1Api {
 	@Override
 	public List<OpenF1Position> positions(int sk) {
 		record("position", sk);
+		// Como na OpenF1: o grid é registrado bem antes da largada (fora da janela do replay) e
+		// volta a aparecer quando a corrida começa.
 		List<OpenF1Position> rows = new ArrayList<>();
-		for (int i = 0; i < DRIVERS.size(); i++) {
-			rows.add(new OpenF1Position(sk, SESSION_START, DRIVERS.get(i), i + 1));
+		for (Instant t : List.of(RANGE_START, SESSION_START)) {
+			for (int i = 0; i < DRIVERS.size(); i++) {
+				rows.add(new OpenF1Position(sk, t, DRIVERS.get(i), i + 1));
+			}
 		}
 		return rows;
 	}

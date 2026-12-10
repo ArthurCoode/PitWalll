@@ -37,7 +37,7 @@ public class RaceStateStore {
 
 	static final String DRIVER_PREFIX = "driver:";
 
-	static final String UPDATE_FIELD = "update";
+	public static final String UPDATE_FIELD = "update";
 
 	private final StringRedisTemplate redis;
 

@@ -69,3 +69,11 @@ pitwall:
     pace-window: 5
     # Ganho de tempo por volta pela queima de combustível (s), usado na degradação do pneu.
     fuel-effect-per-lap: 0.04
+  realtime:
+    # Origens que podem abrir o WebSocket. Em produção, o domínio do frontend.
+    allowed-origins: ${PITWALL_ALLOWED_ORIGINS:http://localhost:3001}
+    poll-interval: 50ms
+    status-interval: 1s
+    batch-size: 500
+    send-time-limit: 5s
+    send-buffer-limit: 1MB

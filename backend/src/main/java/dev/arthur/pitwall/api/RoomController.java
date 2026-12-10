@@ -75,18 +75,7 @@ class RoomController {
 
 	@PostMapping("/{id}/commands")
 	ReplayRoom.Status command(@PathVariable UUID id, @Valid @RequestBody CommandRequest request) {
-		return switch (request.cmd()) {
-			case "PLAY" -> rooms.play(id);
-			case "PAUSE" -> rooms.pause(id);
-			case "SPEED" -> {
-				if (request.value() == null) {
-					throw new InvalidCommandException("SPEED exige o campo value");
-				}
-				yield rooms.setSpeed(id, request.value());
-			}
-			case "SEEK", "FOCUS" -> throw new InvalidCommandException(request.cmd() + " ainda não é suportado");
-			default -> throw new InvalidCommandException("Comando desconhecido: " + request.cmd());
-		};
+		return rooms.execute(id, request.cmd(), request.value());
 	}
 
 	@DeleteMapping("/{id}")

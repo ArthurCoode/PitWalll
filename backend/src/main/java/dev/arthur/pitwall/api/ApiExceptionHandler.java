@@ -42,7 +42,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, "Falha ao consultar a OpenF1");
 	}
 
-	@ExceptionHandler({ InvalidCommandException.class, InvalidSpeedException.class })
+	@ExceptionHandler({ RoomExceptions.InvalidCommand.class, InvalidSpeedException.class })
 	ProblemDetail badRequest(RuntimeException e) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
 	}

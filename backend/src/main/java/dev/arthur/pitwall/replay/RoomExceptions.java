@@ -27,6 +27,14 @@ public final class RoomExceptions {
 
 	}
 
+	public static final class InvalidCommand extends RuntimeException {
+
+		public InvalidCommand(String message) {
+			super(message);
+		}
+
+	}
+
 	public static final class TooManyRooms extends RuntimeException {
 
 		public TooManyRooms(int max) {

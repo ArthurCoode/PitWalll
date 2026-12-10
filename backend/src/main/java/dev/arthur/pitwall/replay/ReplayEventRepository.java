@@ -80,6 +80,35 @@ public class ReplayEventRepository {
 			ORDER BY ts, ord, driver_number NULLS FIRST
 			""";
 
+	/**
+	 * Último valor conhecido de cada piloto até {@code at}: posição, intervalo e clima. Exemplo: o grid
+	 * de largada é registrado cerca de uma hora antes da corrida, fora da janela do replay.
+	 */
+	private static final String BASELINE_SQL = """
+			SELECT ts, type, driver_number, payload FROM (
+			  (SELECT DISTINCT ON (driver_number) ts, 'POSITION' AS type, 1 AS ord, driver_number,
+			          json_build_object('position', position)::text AS payload
+			     FROM positions
+			    WHERE session_key = :sk AND ts <= :at
+			    ORDER BY driver_number, ts DESC)
+			  UNION ALL
+			  (SELECT DISTINCT ON (driver_number) ts, 'INTERVAL', 2, driver_number,
+			          json_build_object('gapToLeader', gap_to_leader, 'interval', interval_ahead, 'lapsDown', laps_down)::text
+			     FROM intervals
+			    WHERE session_key = :sk AND ts <= :at
+			    ORDER BY driver_number, ts DESC)
+			  UNION ALL
+			  (SELECT ts, 'WEATHER', 8, NULL::int,
+			          json_build_object('airTemperature', air_temperature, 'trackTemperature', track_temperature,
+			                            'humidity', humidity, 'pressure', pressure, 'rainfall', rainfall,
+			                            'windSpeed', wind_speed, 'windDirection', wind_direction)::text
+			     FROM weather
+			    WHERE session_key = :sk AND ts <= :at
+			    ORDER BY ts DESC LIMIT 1)
+			) e
+			ORDER BY ts, ord, driver_number NULLS FIRST
+			""";
+
 	public record ReplaySession(int sessionKey, Instant dateStart, Instant dateEnd, boolean imported) {
 	}
 
@@ -102,6 +131,19 @@ public class ReplayEventRepository {
 			.param("sk", sessionKey)
 			.param("from", from.atOffset(ZoneOffset.UTC))
 			.param("to", to.atOffset(ZoneOffset.UTC))
+			.query((rs, row) -> new ReplayEvent(ReplayEvent.VERSION, epoch, rs.getString("type"), sessionKey,
+					(Integer) rs.getObject("driver_number"), instant(rs, "ts"), rs.getString("payload")))
+			.list();
+	}
+
+	/**
+	 * Estado de partida em {@code at}, publicado antes dos eventos da janela: sem ele, a classificação
+	 * ficaria vazia até a primeira ultrapassagem. Também é a base do SEEK.
+	 */
+	public List<ReplayEvent> findBaseline(int sessionKey, long epoch, Instant at) {
+		return jdbc.sql(BASELINE_SQL)
+			.param("sk", sessionKey)
+			.param("at", at.atOffset(ZoneOffset.UTC))
 			.query((rs, row) -> new ReplayEvent(ReplayEvent.VERSION, epoch, rs.getString("type"), sessionKey,
 					(Integer) rs.getObject("driver_number"), instant(rs, "ts"), rs.getString("payload")))
 			.list();
