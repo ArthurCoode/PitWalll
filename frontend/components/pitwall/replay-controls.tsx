@@ -33,7 +33,7 @@ export function ReplayControls({
 
   return (
     <footer className="sticky bottom-0 border-t border-line bg-surface/95 backdrop-blur">
-      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-4 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex w-full max-w-[1680px] flex-wrap items-center gap-4 px-4 py-3 sm:px-6">
         <button
           type="button"
           onClick={() => send({ cmd: playing ? "PAUSE" : "PLAY" })}

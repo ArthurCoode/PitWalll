@@ -50,3 +50,34 @@ export async function problemMessage(response: Response): Promise<string> {
   }
   return `Erro ${response.status}`;
 }
+
+/** Um stint até onde a corrida já chegou (o servidor corta no tempo virtual da sala). */
+export interface StintBar {
+  driverNumber: number;
+  stint: number;
+  compound: string | null;
+  lapStart: number;
+  lapEnd: number;
+  tyreAgeAtStart: number | null;
+}
+
+export interface LapInfo {
+  lapNumber: number;
+  completedAt: string;
+  seconds: number;
+  pitOutLap: boolean;
+  stint: number | null;
+  compound: string | null;
+}
+
+/** Nome da sessão em português. */
+export function sessionTypeName(type: string | null | undefined): string {
+  const names: Record<string, string> = {
+    Race: "Corrida",
+    Sprint: "Sprint",
+    Qualifying: "Classificação",
+    "Sprint Qualifying": "Classificação sprint",
+    "Sprint Shootout": "Classificação sprint",
+  };
+  return type ? (names[type] ?? type) : "";
+}

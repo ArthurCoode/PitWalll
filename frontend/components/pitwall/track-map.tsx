@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { DriverInfo, Track } from "@/lib/api";
 import { PlaybackClock, type PositionBuffer } from "@/lib/race/positions";
 import { useRaceStore } from "@/lib/race/store";
+import { Panel } from "./panel";
 
 interface Frame {
   viewBox: string;
@@ -80,7 +81,7 @@ export function TrackMap({
 
   if (!frame) {
     return (
-      <div className="flex aspect-square items-center justify-center rounded-lg border border-line bg-surface text-sm text-muted">
+      <div className="flex h-80 items-center justify-center rounded-lg border border-line bg-surface text-sm text-muted">
         Carregando o traçado…
       </div>
     );
@@ -88,8 +89,9 @@ export function TrackMap({
 
   const r = frame.scale / 70;
   return (
-    <div className="rounded-lg border border-line bg-surface p-2">
-      <svg viewBox={frame.viewBox} className="mx-auto block h-auto max-h-[calc(100vh-11rem)] w-full" role="img" aria-label="Mapa da pista com a posição dos carros">
+    <Panel title="Pista" meta="posição dos carros · clique num carro para analisá-lo">
+    <div className="p-2">
+      <svg viewBox={frame.viewBox} className="mx-auto block h-auto max-h-[420px] w-full" role="img" aria-label="Mapa da pista com a posição dos carros">
         <path d={frame.path} fill="none" stroke="var(--line)" strokeWidth={r * 2.6} strokeLinejoin="round" />
         <path d={frame.path} fill="none" stroke="var(--surface-2)" strokeWidth={r * 1.6} strokeLinejoin="round" />
         {/* O carro em foco é desenhado por último, por cima dos outros. */}
@@ -140,5 +142,6 @@ export function TrackMap({
           })}
       </svg>
     </div>
+    </Panel>
   );
 }

@@ -1,6 +1,12 @@
+"use client";
+
+import { useState } from "react";
+
 import type { DriverInfo } from "@/lib/api";
 import { clock } from "@/lib/format";
+import { translateRaceControl, type RaceControlTopic } from "@/lib/race-control";
 import type { FeedItem, InsightItem } from "@/lib/race/types";
+import { Panel } from "./panel";
 
 const FLAG: Record<string, string> = {
   GREEN: "bg-flag-green",
@@ -18,6 +24,17 @@ const INSIGHT_LABEL: Record<InsightItem["type"], string> = {
   RETIREMENT: "Abandono",
 };
 
+const TOPIC_LABEL: Record<RaceControlTopic, string> = {
+  stewards: "Comissários",
+  flag: "Bandeira",
+  "safety-car": "Safety car",
+  drs: "DRS",
+  "track-limits": "Limite de pista",
+  pit: "Boxes",
+  session: "Sessão",
+  info: "Direção",
+};
+
 /** Texto do insight com as siglas dos pilotos (o servidor manda só números). */
 export function insightText(item: InsightItem, drivers: Record<number, DriverInfo>): string {
   const name = (n: number | null | undefined) => (n == null ? "?" : (drivers[n]?.acronym ?? `#${n}`));
@@ -31,24 +48,49 @@ export function insightText(item: InsightItem, drivers: Record<number, DriverInf
   }
 }
 
+type Filter = "all" | "insights" | "race-control";
+
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "Tudo" },
+  { value: "insights", label: "Alertas" },
+  { value: "race-control", label: "Direção de prova" },
+];
+
 export function RaceFeed({ feed, drivers }: { feed: FeedItem[]; drivers: Record<number, DriverInfo> }) {
-  const items = [...feed].reverse();
+  const [filter, setFilter] = useState<Filter>("all");
+  const items = [...feed]
+    .reverse()
+    .filter((i) => filter === "all" || (filter === "insights" ? i.kind === "INSIGHT" : i.kind === "RACE_CONTROL"));
+  const newest = feed.at(-1)?.seq;
+
   return (
-    <section className="rounded-lg border border-line bg-surface" aria-label="Direção de prova e alertas">
-      <h2 className="border-b border-line px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-muted">
-        Direção de prova e alertas
-      </h2>
+    <Panel
+      title="Direção de prova e alertas"
+      actions={
+        <div className="flex rounded-md border border-line p-0.5" role="group" aria-label="Filtrar o feed">
+          {FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              aria-pressed={filter === f.value}
+              onClick={() => setFilter(f.value)}
+              className={`rounded px-2 py-0.5 text-[11px] transition-colors ${filter === f.value ? "bg-surface-3 text-foreground" : "text-muted hover:text-foreground"}`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      }
+    >
       {items.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted">Nada por enquanto.</p>
       ) : (
-        <ol className="max-h-80 divide-y divide-line/60 overflow-y-auto">
+        <ol className="max-h-[22rem] divide-y divide-line/60 overflow-y-auto" aria-live="polite" aria-relevant="additions">
           {items.map((item) => (
-            <li key={item.seq} className="flex gap-3 px-4 py-2.5 text-sm">
-              <span className="w-16 shrink-0 pt-0.5 font-mono text-xs text-muted tabular-nums">
-                {clock(item.virtualTime)}
-              </span>
+            <li key={item.seq} className={`flex gap-3 px-4 py-2.5 text-sm ${item.seq === newest ? "flash" : ""}`}>
+              <span className="w-16 shrink-0 pt-0.5 font-mono text-xs text-muted tabular-nums">{clock(item.virtualTime)}</span>
               {item.kind === "INSIGHT" ? (
-                <span>
+                <span className="min-w-0">
                   <span
                     className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
                       item.type === "RETIREMENT" ? "bg-flag-red/15 text-flag-red" : "bg-accent/15 text-accent"
@@ -59,20 +101,28 @@ export function RaceFeed({ feed, drivers }: { feed: FeedItem[]; drivers: Record<
                   {insightText(item, drivers)}
                 </span>
               ) : (
-                <span className="flex gap-2">
-                  {item.flag && (
-                    <span
-                      className={`mt-1 size-2.5 shrink-0 rounded-sm ${FLAG[item.flag] ?? "bg-muted"}`}
-                      title={`Bandeira ${item.flag.toLowerCase()}`}
-                    />
-                  )}
-                  <span className="text-foreground/90">{item.message}</span>
-                </span>
+                <RaceControl message={item.message} flag={item.flag} />
               )}
             </li>
           ))}
         </ol>
       )}
-    </section>
+    </Panel>
+  );
+}
+
+function RaceControl({ message, flag }: { message: string; flag: string | null }) {
+  const translated = translateRaceControl(message);
+  return (
+    <span className="flex min-w-0 gap-2" title={message}>
+      <span
+        className={`mt-1 size-2.5 shrink-0 rounded-sm ${flag ? (FLAG[flag] ?? "bg-muted") : "bg-line-strong"}`}
+        aria-label={flag ? `Bandeira ${flag.toLowerCase()}` : undefined}
+      />
+      <span className="min-w-0">
+        <span className="mr-2 text-[10px] font-semibold uppercase tracking-wide text-muted">{TOPIC_LABEL[translated.topic]}</span>
+        <span className="text-foreground/90">{translated.text}</span>
+      </span>
+    </span>
   );
 }

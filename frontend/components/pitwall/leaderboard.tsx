@@ -7,13 +7,11 @@ import { gap, lapTime } from "@/lib/format";
 import { standings, type Move, type RaceState } from "@/lib/race/reducer";
 import type { DriverState } from "@/lib/race/types";
 
-const TYRES: Record<string, { letter: string; color: string; name: string }> = {
-  SOFT: { letter: "S", color: "var(--tyre-soft)", name: "macio" },
-  MEDIUM: { letter: "M", color: "var(--tyre-medium)", name: "médio" },
-  HARD: { letter: "H", color: "var(--tyre-hard)", name: "duro" },
-  INTERMEDIATE: { letter: "I", color: "var(--tyre-inter)", name: "intermediário" },
-  WET: { letter: "W", color: "var(--tyre-wet)", name: "chuva" },
-};
+import { teamColor, TYRES } from "@/lib/colors";
+import { Panel } from "./panel";
+
+/** Abaixo de 1 s do carro da frente, o piloto pode usar o DRS (quando liberado pela direção). */
+const DRS_RANGE = 1;
 
 export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Record<number, DriverInfo> }) {
   const rows = standings(race.drivers);
@@ -22,10 +20,26 @@ export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Recor
   const toggleFocus = useRaceStore((s) => s.toggleFocus);
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-      <table className="w-full min-w-[640px] border-collapse text-sm">
+    <Panel
+      title="Classificação"
+      actions={
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
+          <span className="flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-session-best" aria-hidden /> melhor da corrida
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="size-2 rounded-full bg-personal-best" aria-hidden /> melhor pessoal
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="rounded bg-accent/15 px-1 font-mono text-[9px] font-semibold text-accent">DRS</span> a menos de 1 s
+          </span>
+        </span>
+      }
+    >
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[720px] border-collapse text-sm">
         <thead>
-          <tr className="border-b border-line text-left text-[11px] uppercase tracking-wider text-muted">
+          <tr className="border-b border-line text-left text-[10px] uppercase tracking-wider text-muted">
             <th className="w-12 py-2 pl-4 font-medium">Pos</th>
             <th className="py-2 font-medium">Piloto</th>
             <th className="py-2 text-right font-medium">Líder</th>
@@ -33,7 +47,8 @@ export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Recor
             <th className="py-2 pl-6 font-medium">Pneu</th>
             <th className="py-2 text-right font-medium">Última</th>
             <th className="py-2 text-right font-medium">Melhor</th>
-            <th className="py-2 text-right font-medium">Ritmo</th>
+            <th className="py-2 text-right font-medium" title="Média das últimas 5 voltas válidas">Ritmo</th>
+            <th className="py-2 text-right font-medium" title="Perda de tempo por volta no stint atual">Deg.</th>
             <th className="py-2 pr-4 text-right font-medium">Pits</th>
           </tr>
         </thead>
@@ -52,6 +67,7 @@ export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Recor
         </tbody>
       </table>
     </div>
+    </Panel>
   );
 }
 
@@ -80,7 +96,7 @@ const Row = memo(function Row({
     <tr
       onClick={() => onSelect(d.driverNumber)}
       aria-selected={focused}
-      className={`cursor-pointer border-b border-line/60 font-mono tabular-nums last:border-0 hover:bg-surface-2 ${
+      className={`cursor-pointer border-b border-line/60 font-mono tabular-nums transition-colors last:border-0 hover:bg-surface-2 ${
         focused ? "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]" : ""
       } ${d.retired ? "text-muted opacity-60" : ""}`}
     >
@@ -100,20 +116,38 @@ const Row = memo(function Row({
       </td>
       <td className="py-2">
         <span className="flex items-center gap-2 font-sans">
-          <span
-            className="h-4 w-1 rounded-sm"
-            style={{ background: info?.teamColour ? `#${info.teamColour}` : "var(--muted)" }}
-            aria-hidden
-          />
+          <span className="h-4 w-1 rounded-sm" style={{ background: teamColor(info) }} aria-hidden />
           <span className="w-6 text-right font-mono text-xs text-muted">{d.driverNumber}</span>
-          <span className="font-semibold">{info?.acronym ?? "—"}</span>
-          <span className="hidden text-xs text-muted 2xl:inline">{info?.teamName}</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(d.driverNumber);
+            }}
+            aria-pressed={focused}
+            className="rounded font-semibold hover:text-accent"
+            aria-label={`Analisar ${info?.fullName ?? `o carro ${d.driverNumber}`}`}
+          >
+            {info?.acronym ?? "—"}
+          </button>
+          <span className="hidden truncate text-xs text-muted 2xl:inline">{info?.teamName}</span>
         </span>
       </td>
       <td className="py-2 text-right">
         {d.retired ? <span className="font-sans text-xs">abandonou</span> : isLeader ? <span className="text-muted">Líder</span> : gap(d.gapToLeader, d.lapsDown)}
       </td>
-      <td className="py-2 text-right">{isLeader || d.retired ? "" : gap(d.interval)}</td>
+      <td className="py-2 text-right">
+        {isLeader || d.retired ? (
+          ""
+        ) : d.interval != null && !d.lapsDown && d.interval < DRS_RANGE ? (
+          <span className="inline-flex items-center gap-1.5" title="A menos de 1 s do carro da frente: zona de DRS">
+            <span className="rounded bg-accent/15 px-1 text-[9px] font-semibold text-accent">DRS</span>
+            {gap(d.interval)}
+          </span>
+        ) : (
+          gap(d.interval)
+        )}
+      </td>
       <td className="py-2 pl-6">
         {tyre ? (
           <span className="inline-flex items-center gap-2" title={`${tyre.name}, ${d.tyreAge ?? "?"} voltas`}>
@@ -139,6 +173,7 @@ const Row = memo(function Row({
         {lapTime(d.bestLap)}
       </td>
       <td className="py-2 text-right text-muted">{lapTime(d.pace)}</td>
+      <td className="py-2 text-right text-muted">{d.degradation != null ? d.degradation.toFixed(2) : "—"}</td>
       <td className="py-2 pr-4 text-right">{d.pitStops ?? 0}</td>
     </tr>
   );
