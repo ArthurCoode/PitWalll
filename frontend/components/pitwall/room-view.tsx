@@ -6,13 +6,14 @@ import { use, useCallback, useEffect, useState } from "react";
 import type { DriverInfo, SessionSummary, Track } from "@/lib/api";
 import { PositionBuffer, type PositionsSample } from "@/lib/race/positions";
 import { standings } from "@/lib/race/reducer";
-import { useStrategy } from "@/lib/race/session-data";
+import { useGaps, usePitLoss, useSectors, useStrategy } from "@/lib/race/session-data";
 import { useRaceStore } from "@/lib/race/store";
 import { useRaceSocket } from "@/lib/race/use-race-socket";
 import { Leaderboard } from "./leaderboard";
 import { RaceHeader } from "./race-header";
 import { ReplayControls } from "./replay-controls";
 import { DriverAnalysis } from "./analysis/driver-analysis";
+import { GapChart } from "./gap-chart";
 import { RaceFeed } from "./race-feed";
 import { StrategyChart } from "./strategy-chart";
 import { TrackMap } from "./track-map";
@@ -75,6 +76,11 @@ export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
   const sessionKey = race.replay?.sessionKey;
   const virtualTime = race.replay?.virtualTime;
   const stints = useStrategy(sessionKey, lap, virtualTime);
+  const gaps = useGaps(sessionKey, lap, virtualTime);
+  const pitLoss = usePitLoss(sessionKey, lap, virtualTime);
+  const lapsCompleted = Object.values(race.drivers).reduce((sum, d) => sum + (d.lap ?? 0), 0);
+  const sectorList = useSectors(sessionKey, lapsCompleted, virtualTime);
+  const sectors = Object.fromEntries(sectorList.map((s) => [s.driverNumber, s]));
   const retired = Object.values(race.drivers)
     .filter((d) => d.retired)
     .map((d) => d.driverNumber);
@@ -101,8 +107,8 @@ export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
           </div>
         ) : (
           <>
-            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-              <Leaderboard race={race} drivers={catalog.drivers} />
+            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+              <Leaderboard race={race} drivers={catalog.drivers} sectors={sectors} pitLoss={pitLoss.seconds} />
               <div className="flex min-w-0 flex-col gap-4">
                 <TrackMap track={catalog.track} drivers={Object.values(catalog.drivers)} buffer={buffer} retired={retired} />
                 <RaceFeed feed={race.feed} drivers={catalog.drivers} />
@@ -117,9 +123,12 @@ export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
                 sessionKey={sessionKey}
                 virtualTime={virtualTime}
                 explicit={focus != null}
+                pitLoss={pitLoss}
+                neutralized={race.trackStatus != null && race.trackStatus !== "GREEN" && race.trackStatus !== "CHEQUERED"}
                 onClose={() => focus != null && toggleFocus(focus)}
               />
             )}
+            <GapChart gaps={gaps} stints={stints} order={order} catalog={catalog.drivers} focus={focus} onSelect={toggleFocus} />
             <StrategyChart
               stints={stints}
               order={order}

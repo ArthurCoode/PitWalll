@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 
-import type { LapInfo, StintBar } from "@/lib/api";
+import type { GapPoint, LapInfo, PitLossEstimate, SectorTimes, StintBar } from "@/lib/api";
 import type { LapTelemetry } from "@/lib/telemetry";
 
 /**
@@ -72,24 +72,51 @@ export function useLapTelemetry(
   return { status: state.key === key && state.status === "error" ? "error" : "loading", data: null };
 }
 
-/** Stints de todos os pilotos; busca de novo quando a volta do líder muda (inclusive num SEEK para trás). */
-export function useStrategy(sessionKey: number | undefined, leaderLap: number | null, until: string | undefined): StintBar[] {
-  const [stints, setStints] = useState<StintBar[]>([]);
+/**
+ * Busca `path?until=` de novo sempre que `key` muda (ex.: a volta do líder, inclusive num SEEK para
+ * trás). Mantém o último valor enquanto a próxima busca não chega; respostas atrasadas são descartadas.
+ */
+function useRefreshing<T>(sessionKey: number | undefined, path: string, key: unknown, until: string | undefined, fallback: T): T {
+  const [value, setValue] = useState<T>(fallback);
   useEffect(() => {
     if (sessionKey == null || !until) return;
     let cancelled = false;
-    fetch(`/api/sessions/${sessionKey}/strategy?until=${encodeURIComponent(until)}`)
-      .then((r) => (r.ok ? (r.json() as Promise<StintBar[]>) : []))
+    fetch(`/api/sessions/${sessionKey}/${path}?until=${encodeURIComponent(until)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(String(r.status)))))
       .then((data) => {
-        if (!cancelled) setStints(data);
+        if (!cancelled) setValue(data);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
+    // `until` fica fora: quem decide quando buscar é `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, leaderLap]);
-  return stints;
+  }, [sessionKey, path, key]);
+  return value;
+}
+
+/** Stints de todos os pilotos. */
+export function useStrategy(sessionKey: number | undefined, leaderLap: number | null, until: string | undefined): StintBar[] {
+  return useRefreshing<StintBar[]>(sessionKey, "strategy", leaderLap, until, []);
+}
+
+/** Gap para o líder volta a volta. */
+export function useGaps(sessionKey: number | undefined, leaderLap: number | null, until: string | undefined): GapPoint[] {
+  return useRefreshing<GapPoint[]>(sessionKey, "gaps", leaderLap, until, []);
+}
+
+/** Perda estimada de uma parada; muda quando alguém completa uma volta de saída. */
+export function usePitLoss(sessionKey: number | undefined, leaderLap: number | null, until: string | undefined): PitLossEstimate {
+  return useRefreshing<PitLossEstimate>(sessionKey, "pit-loss", leaderLap, until, { seconds: null, stops: 0 });
+}
+
+/**
+ * Setores da última volta de cada piloto. A chave é o total de voltas completadas por todos, para
+ * atualizar a cada volta de cada piloto, e não só do líder.
+ */
+export function useSectors(sessionKey: number | undefined, lapsCompleted: number, until: string | undefined): SectorTimes[] {
+  return useRefreshing<SectorTimes[]>(sessionKey, "sectors", lapsCompleted, until, []);
 }
 
 /** Largura do elemento em pixels, para desenhar os gráficos na resolução real (texto sem distorção). */

@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 
-import type { DriverInfo, LapInfo } from "@/lib/api";
+import type { DriverInfo, LapInfo, PitLossEstimate } from "@/lib/api";
+import { projectRejoin } from "@/lib/strategy";
 import { comparisonColors, teamColor, TYRES } from "@/lib/colors";
 import { gap, lapTime } from "@/lib/format";
 import { standings } from "@/lib/race/reducer";
@@ -42,7 +43,12 @@ export function DriverAnalysis({
   virtualTime,
   explicit,
   onClose,
+  pitLoss,
+  neutralized,
 }: {
+  pitLoss: PitLossEstimate;
+  /** Safety car, VSC ou bandeira vermelha: a parada custa menos e a projeção exagera a perda. */
+  neutralized: boolean;
   subject: DriverState;
   drivers: Record<number, DriverState>;
   catalog: Record<number, DriverInfo>;
@@ -100,6 +106,8 @@ export function DriverAnalysis({
   const paceDelta = subject.paceDelta == null ? "—" : `${subject.paceDelta > 0 ? "+" : ""}${subject.paceDelta.toFixed(3)} s`;
   const tyre = subject.compound ? TYRES[subject.compound] : undefined;
   const following = refChoice == null && rivalLapChoice == null;
+  const rejoin = pitLoss.seconds != null ? projectRejoin(subject, order, pitLoss.seconds) : null;
+  const name = (n: number) => catalog[n]?.acronym ?? `#${n}`;
 
   return (
     <Panel
@@ -136,6 +144,39 @@ export function DriverAnalysis({
           <Stat label="Janela de pit" value={pitWindow} hint="Quando o desgaste acumulado supera o custo de uma parada" />
           <Stat label="Paradas" value={String(subject.pitStops ?? 0)} />
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line bg-surface-2/60 px-4 py-2.5 text-sm" role="note">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">Se parar nesta volta</span>
+        {subject.retired ? (
+          <span className="text-muted">o piloto abandonou.</span>
+        ) : pitLoss.seconds == null ? (
+          <span className="text-muted">aguardando as primeiras paradas da corrida para estimar a perda no pit.</span>
+        ) : !rejoin ? (
+          <span className="text-muted">sem projeção para carros com volta a menos.</span>
+        ) : (
+          <>
+            <span>
+              volta em <strong className="font-mono">P{rejoin.position}</strong>
+              {rejoin.lost > 0 ? ` (perde ${rejoin.lost} ${rejoin.lost === 1 ? "posição" : "posições"})` : " (sem perder posição)"}
+              {rejoin.ahead && (
+                <>
+                  , <span className="font-mono">{rejoin.ahead.gap.toFixed(1)} s</span> atrás de {name(rejoin.ahead.driverNumber)}
+                </>
+              )}
+              {rejoin.behind && (
+                <>
+                  {" "}e <span className="font-mono">{rejoin.behind.gap.toFixed(1)} s</span> à frente de {name(rejoin.behind.driverNumber)}
+                </>
+              )}
+              .
+            </span>
+            <span className="text-xs text-muted">
+              Perda estimada de {pitLoss.seconds.toFixed(1)} s (mediana de {pitLoss.stops} {pitLoss.stops === 1 ? "parada" : "paradas"} desta corrida).
+              {neutralized && " Com a pista neutralizada, a parada custa menos do que isso."}
+            </span>
+          </>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-4 py-2.5">

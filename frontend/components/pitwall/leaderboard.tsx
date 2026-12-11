@@ -2,7 +2,8 @@ import { memo } from "react";
 
 import { useRaceStore } from "@/lib/race/store";
 
-import type { DriverInfo } from "@/lib/api";
+import type { DriverInfo, SectorTimes } from "@/lib/api";
+import { projectRejoin, sectorColor, type Rejoin, type SectorColor } from "@/lib/strategy";
 import { gap, lapTime } from "@/lib/format";
 import { standings, type Move, type RaceState } from "@/lib/race/reducer";
 import type { DriverState } from "@/lib/race/types";
@@ -13,7 +14,25 @@ import { Panel } from "./panel";
 /** Abaixo de 1 s do carro da frente, o piloto pode usar o DRS (quando liberado pela direção). */
 const DRS_RANGE = 1;
 
-export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Record<number, DriverInfo> }) {
+const SECTOR_STYLE: Record<SectorColor, { className: string; label: string }> = {
+  "session-best": { className: "bg-session-best", label: "melhor da corrida" },
+  "personal-best": { className: "bg-personal-best", label: "melhor pessoal" },
+  slower: { className: "bg-flag-yellow", label: "mais lento" },
+  missing: { className: "bg-line-strong", label: "sem tempo" },
+};
+
+export function Leaderboard({
+  race,
+  drivers,
+  sectors,
+  pitLoss,
+}: {
+  race: RaceState;
+  drivers: Record<number, DriverInfo>;
+  sectors: Record<number, SectorTimes>;
+  /** Perda estimada de uma parada (s); null enquanto não há paradas suficientes. */
+  pitLoss: number | null;
+}) {
   const rows = standings(race.drivers);
   const sessionBest = Math.min(...rows.map((d) => d.bestLap ?? Infinity));
   const focus = useRaceStore((s) => s.focus);
@@ -37,7 +56,7 @@ export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Recor
       }
     >
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px] border-collapse text-sm">
+      <table className="w-full min-w-[880px] border-collapse text-sm [&_td]:px-1.5 [&_th]:px-1.5 [&_th]:whitespace-nowrap [&_td]:whitespace-nowrap">
         <thead>
           <tr className="border-b border-line text-left text-[10px] uppercase tracking-wider text-muted">
             <th className="w-12 py-2 pl-4 font-medium">Pos</th>
@@ -49,7 +68,16 @@ export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Recor
             <th className="py-2 text-right font-medium">Melhor</th>
             <th className="py-2 text-right font-medium" title="Média das últimas 5 voltas válidas">Ritmo</th>
             <th className="py-2 text-right font-medium" title="Perda de tempo por volta no stint atual">Deg.</th>
-            <th className="py-2 pr-4 text-right font-medium">Pits</th>
+            <th className="py-2 pl-4 font-medium" title="Setores da última volta: roxo = melhor da corrida, verde = melhor pessoal, amarelo = mais lento">
+              Setores
+            </th>
+            <th className="py-2 text-right font-medium">Pits</th>
+            <th
+              className="py-2 pr-4 text-right font-medium"
+              title={pitLoss != null ? `Posição em que volta se parar nesta volta (perda estimada de ${pitLoss.toFixed(1)} s)` : "Aguardando paradas para estimar a perda no pit"}
+            >
+              Se parar
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -62,6 +90,9 @@ export function Leaderboard({ race, drivers }: { race: RaceState; drivers: Recor
               sessionBest={sessionBest}
               focused={focus === d.driverNumber}
               onSelect={toggleFocus}
+              sectors={sectors[d.driverNumber]}
+              rejoin={pitLoss != null ? projectRejoin(d, rows, pitLoss) : null}
+              acronym={(n) => drivers[n]?.acronym ?? `#${n}`}
             />
           ))}
         </tbody>
@@ -78,7 +109,13 @@ const Row = memo(function Row({
   sessionBest,
   focused,
   onSelect,
+  sectors,
+  rejoin,
+  acronym,
 }: {
+  sectors: SectorTimes | undefined;
+  rejoin: Rejoin | null;
+  acronym: (driverNumber: number) => string;
   driver: DriverState;
   info: DriverInfo | undefined;
   move: Move | undefined;
@@ -127,10 +164,11 @@ const Row = memo(function Row({
             aria-pressed={focused}
             className="rounded font-semibold hover:text-accent"
             aria-label={`Analisar ${info?.fullName ?? `o carro ${d.driverNumber}`}`}
+            title={info ? `${info.fullName ?? info.acronym} · ${info.teamName ?? ""}` : undefined}
           >
             {info?.acronym ?? "—"}
           </button>
-          <span className="hidden truncate text-xs text-muted 2xl:inline">{info?.teamName}</span>
+
         </span>
       </td>
       <td className="py-2 text-right">
@@ -174,7 +212,48 @@ const Row = memo(function Row({
       </td>
       <td className="py-2 text-right text-muted">{lapTime(d.pace)}</td>
       <td className="py-2 text-right text-muted">{d.degradation != null ? d.degradation.toFixed(2) : "—"}</td>
-      <td className="py-2 pr-4 text-right">{d.pitStops ?? 0}</td>
+      <td className="py-2 pl-4">
+        <Sectors sectors={sectors} />
+      </td>
+      <td className="py-2 text-right">{d.pitStops ?? 0}</td>
+      <td className="py-2 pr-4 text-right">
+        {rejoin && !d.retired ? (
+          <span
+            title={[
+              `Se parar agora, volta em P${rejoin.position}`,
+              rejoin.ahead && `${rejoin.ahead.gap.toFixed(1)} s atrás de ${acronym(rejoin.ahead.driverNumber)}`,
+              rejoin.behind && `${rejoin.behind.gap.toFixed(1)} s à frente de ${acronym(rejoin.behind.driverNumber)}`,
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          >
+            P{rejoin.position}
+            <span className="ml-1 text-xs text-muted">{rejoin.lost > 0 ? `−${rejoin.lost}` : "="}</span>
+          </span>
+        ) : (
+          <span className="text-muted">—</span>
+        )}
+      </td>
     </tr>
   );
 });
+
+function Sectors({ sectors }: { sectors: SectorTimes | undefined }) {
+  if (!sectors) return <span className="text-muted">—</span>;
+  const list = [
+    [sectors.sector1, sectors.personalBest1, sectors.sessionBest1],
+    [sectors.sector2, sectors.personalBest2, sectors.sessionBest2],
+    [sectors.sector3, sectors.personalBest3, sectors.sessionBest3],
+  ] as const;
+  const described = list.map(([value, personal, session], i) => {
+    const color = sectorColor(value, personal, session);
+    return { i, color, text: `S${i + 1} ${value != null ? value.toFixed(3) : "—"} (${SECTOR_STYLE[color].label})` };
+  });
+  return (
+    <span className="inline-flex gap-1" title={`Volta ${sectors.lapNumber}: ${described.map((d) => d.text).join(" · ")}`}>
+      {described.map((d) => (
+        <span key={d.i} className={`h-1.5 w-5 rounded-full transition-colors duration-300 ${SECTOR_STYLE[d.color].className}`} aria-label={d.text} />
+      ))}
+    </span>
+  );
+}

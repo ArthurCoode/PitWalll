@@ -81,3 +81,30 @@ export function sessionTypeName(type: string | null | undefined): string {
   };
   return type ? (names[type] ?? type) : "";
 }
+
+export interface GapPoint {
+  driverNumber: number;
+  lapNumber: number;
+  /** Segundos atrás do primeiro carro a completar a volta. */
+  gap: number;
+}
+
+export interface SectorTimes {
+  driverNumber: number;
+  lapNumber: number;
+  sector1: number | null;
+  sector2: number | null;
+  sector3: number | null;
+  personalBest1: number | null;
+  personalBest2: number | null;
+  personalBest3: number | null;
+  sessionBest1: number | null;
+  sessionBest2: number | null;
+  sessionBest3: number | null;
+}
+
+export interface PitLossEstimate {
+  /** Perda estimada de uma parada em segundos; null até haver paradas suficientes. */
+  seconds: number | null;
+  stops: number;
+}
