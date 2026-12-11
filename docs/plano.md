@@ -239,6 +239,27 @@ Recomendação: começar pelo reprocessamento e evoluir para snapshots numa fase
 
 **Época (`epoch`):** a cada SEEK, a sala incrementa um contador `epoch`, e todo evento e toda mensagem para o cliente carregam esse número. Logo depois de um SEEK ainda existem, nos dois streams, eventos e deltas antigos a caminho. Processadores e clientes **descartam qualquer mensagem com `epoch` menor que o atual**. Sem isso, o painel mostra o estado da volta 40 e logo em seguida é sobrescrito por deltas velhos.
 
+**Como o SEEK foi implementado (reprocessamento):**
+
+- **Replay:** `seek` é `synchronized` com o tick. Incrementa a época, reposiciona relógio e cursor e publica **um único** evento `SEEK` (época nova, `ts` = destino, `from` = início da sala). Nenhum evento da época antiga sai depois do marcador. Play/pause e velocidade continuam como estavam; o destino é limitado ao intervalo do replay.
+- **Alvo por volta:** o instante em que o líder completa a volta N−1, igual ao `ts` do `LAP_COMPLETED`. O `date_start` da volta N não serve: na OpenF1 ele vem alguns décimos antes do fim calculado da anterior, e o líder apareceria uma volta atrás (achado na medição).
+- **Processamento:** ao ler o marcador, cria um estado novo na época nova e o reconstrói **em memória**, com o histórico lido direto do banco: estado de partida + eventos até o destino, **sem LOCATION** (~80% das linhas, e não fazem parte do estado). Passar isso pelo Redis seriam ~25 mil XADDs. Recalcula as métricas a cada 5 s de corrida no caminho, então o feed e os insights batem com os de quem tocou até ali.
+- **Publicação:** numa só transação MULTI, apaga e regrava o hash da sala e publica um `SNAPSHOT` no stream de atualizações. O gateway não muda: o snapshot passa como uma mensagem com `seq` maior.
+- **Fronteira entre módulos:** o processamento lê o histórico pela interface `shared.RaceHistory`, implementada no `replay`. O processamento continua sem depender do replay.
+- **Teste de propriedade:** pular para T dá o mesmo estado (pilotos, status da pista e feed) que tocar até T (`SeekIntegrationTest`).
+
+**Medição (Interlagos 2025, máquina local, tempo do comando REST até o estado novo em `/state`):**
+
+| Destino | Eventos reprocessados | Tempo total |
+|---|---|---|
+| Volta 1 | 53 | 83 ms |
+| Volta 10 | 3.614 | 113 ms |
+| Volta 30 | 11.241 | 147 ms |
+| Volta 50 | 18.691 | 618 ms a frio · 275 ms a quente |
+| Volta 71 (fim) | 26.198 | 441 ms |
+
+Com isso, **snapshots a cada N voltas não foram necessários**: o pior caso de uma corrida inteira fica abaixo de meio segundo com a JVM aquecida. Eles voltam a fazer sentido com `car_data` no histórico ou com corridas bem mais longas (seção 15).
+
 **Virtual threads (Java 25):** cada sala de replay pode rodar numa *virtual thread*, o que torna barato ter muitas salas simultâneas. Até o Java 23, uma virtual thread dentro de um bloco `synchronized` ficava presa à thread de plataforma (*pinning*); o Java 24 corrigiu isso, mais um motivo para usar a LTS atual.
  
 
@@ -409,6 +430,8 @@ Tipos: `POSITION`, `INTERVAL`, `LOCATION`, `LAP_COMPLETED`, `STINT_STARTED`, `PI
 { "cmd": "FOCUS", "driverNumber": 5 }
 { "cmd": "RESYNC" }
 ```
+
+`SEEK` aceita `lap` (início da volta do líder) ou `at` (instante ISO-8601). Depois de um SEEK, o próprio servidor publica um `SNAPSHOT` da época nova; o cliente ignora os deltas desde o status com a época nova até esse snapshot, e só pede `RESYNC` se ele não chegar até o próximo status.
 
 `RESYNC` pede um snapshot novo (o cliente detectou um buraco no `seq`). Comando inválido ou JSON malformado não derruba a conexão: o servidor responde `{ "v": 1, "kind": "ERROR", "message": "..." }`.
 
@@ -775,6 +798,7 @@ Este documento de projeto fica em `docs/plano.md`, e as decisões viram ADRs em 
 - **Separar em serviços** (importador, processamento, gateway) com deploy independente.
 - **Comparação de pilotos**: sobrepor a telemetria (`car_data`) de duas voltas — velocidade, freio, acelerador — no mesmo gráfico.
 - **Simulador de estratégia**: Monte Carlo sobre o modelo de degradação ("e se ele tivesse parado na volta 20?").
+- **Snapshots do estado a cada N voltas** para o SEEK: carregar o mais próximo antes do destino e reprocessar só a diferença (event sourcing). Hoje o reprocessamento completo fica abaixo de 0,5 s (seção 4.2); passa a valer a pena com `car_data` no histórico.
 - **Testes de carga** com k6: quantas conexões WebSocket simultâneas o sistema aguenta? O resultado vai no README.
 
 ---
