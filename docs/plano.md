@@ -274,7 +274,7 @@ Exemplo do problema que isso evita: incrementar `pit_stops` duas vezes para o me
 |---|---|---|
 | **Ritmo recente** | Média dos tempos das últimas 5 voltas válidas | Excluir voltas de entrada e saída de box e voltas sob SC/VSC |
 | **Delta de ritmo** | Ritmo recente do piloto menos o ritmo do carro da frente | Positivo = mais lento, negativo = está alcançando |
-| **Degradação do pneu** | Regressão linear do tempo de volta **corrigido pelo combustível** pela idade do pneu, dentro do stint | A inclinação da reta = segundos perdidos por volta. Mínimos quadrados, implementado à mão. Sem a correção, a regressão **subestima** a degradação: o carro fica mais leve e ganha algo como 0,03 a 0,06 s por volta. Somar `voltas_de_corrida × fator` ao tempo de cada volta já resolve e é ótimo de explicar |
+| **Degradação do pneu** | Regressão linear do tempo de volta **corrigido pelo combustível** pela idade do pneu, dentro do stint | A inclinação da reta = segundos perdidos por volta. Estimador de Theil–Sen (mediana das inclinações entre pares de voltas), implementado à mão: uma volta lenta por tráfego não arrasta a reta, como faria com mínimos quadrados. Sem a correção, a regressão **subestima** a degradação: o carro fica mais leve e ganha algo como 0,03 a 0,06 s por volta. Somar `voltas_de_corrida × fator` ao tempo de cada volta já resolve e é ótimo de explicar |
 | **Voltas para alcançar** | `intervalo / delta de ritmo` (quando o delta é negativo) | "Em ~4 voltas ele está a menos de 1 s". O limiar de ataque depende da temporada: até 2025 era a zona de DRS; em 2026 o DRS deixou de existir |
 | **Janela de pit provável** | Quando a perda acumulada por degradação supera o tempo médio de pit stop daquela pista | Modelo simples e explicável, não precisa ser perfeito |
 | **Ameaça de undercut** | Carro de trás a menos de X segundos, com o pneu atual mais velho que N voltas e com degradação maior que a do carro da frente | Regra simples, mostrada como alerta. A OpenF1 não informa quais jogos de pneu cada piloto ainda tem, então a regra usa só o que os dados mostram |
@@ -293,6 +293,14 @@ Depois de atualizar o estado, o processador publica uma **atualização compacta
 - **Voltas representativas** (base do ritmo e da degradação): ficam fora a volta 1 (largada parada), as voltas de saída e de entrada dos boxes e as voltas que encostam num período de SC, VSC ou bandeira vermelha. Nos dados da OpenF1, o pit stop chega cerca de 20 s **depois** de terminar a volta de entrada, por isso a exclusão é avaliada a cada recálculo, e não quando a volta termina.
 - **Neutralização:** começa em `SAFETY CAR DEPLOYED`, `VIRTUAL SAFETY CAR DEPLOYED` ou bandeira vermelha, e termina em `SAFETY CAR IN THIS LAP`, `VIRTUAL SAFETY CAR ENDING` ou na bandeira verde de relargada.
 - **Ritmo** exige ao menos 3 voltas representativas; **degradação**, ao menos 4 no stint atual.
+
+**Insights (como foi implementado e calibrado):**
+
+- **Janela de pit:** perda acumulada `d · a(a+1)/2` (d = degradação, a = idade do pneu) comparada com o custo de uma parada. O custo é a mediana dos tempos de pit lane da própria corrida entre 10 e 30 s (paradas lentas de 30–40 s ficam de fora); sem paradas ainda, 22 s. Campo `pitWindow`: voltas até abrir, 0 = aberta, nulo sem degradação positiva.
+- **Ameaça de undercut**, calibrada contra Interlagos 2025 com `RealRaceEvaluation` (teste opcional que roda a corrida inteira do banco local pelo `RaceState`): carro de trás a até 3 s na mesma volta, pneu com 10+ voltas, **janela de pit dele aberta**, degradação ≥ 0,03 s/volta e 0,03 maior que a do carro da frente, e **faltando 10+ voltas** (a distância vem de `max(lap_number)` quando a sala abre). A regra literal do plano gerava 60 alertas, com degradações negativas depois do VSC e alertas na volta 70; a calibrada gera 14, concentrados nas voltas 15–35. Só é avaliada em bandeira verde, e cada par (atacante, alvo, stint) alerta uma vez.
+- **Precisão, sem enfeite:** dos 14 alertas, em 3 o carro de trás parou primeiro em até 5 voltas, e em 2 saiu à frente: SAI sobre ALB (alerta na volta 16, SAI parou na 17 e ALB na 35) e ALO sobre HUL (alerta na volta 23, ALO parou na 28 e HUL na 36). A regra aponta *oportunidade* pelos números; a equipe decide também por tráfego, estratégia de uma parada e pneus disponíveis, que a OpenF1 não informa.
+- **Abandono:** carro que fica 3+ voltas atrás do líder em voltas completadas, descontando as voltas de atraso (`lapsDown`). Voltas anteriores à entrada da sala não contam contra ninguém. Em Interlagos 2025 detecta exatamente BOR, LEC e HAM, sem falso positivo. Campo `retired`; insight `RETIREMENT` uma vez por piloto.
+- **Feed:** as mensagens da direção de prova e os insights ficam numa fila das últimas 40, salva no `meta` e enviada no `SNAPSHOT` (`feed`), para quem entra no meio da corrida ver o que já aconteceu.
  
 
 ### 4.4 Gateway em tempo real (`realtime`)
@@ -331,7 +339,7 @@ Para tudo que não é tempo real.
 | `GET` | `/api/sessions?meetingKey=...` | Sessões de um GP, indicando quais já foram importadas |
 | `GET` | `/api/sessions/{sessionKey}/drivers` | Pilotos da sessão |
 | `GET` | `/api/sessions/{sessionKey}/track` | Contorno da pista (para desenhar o mapa) |
-| `GET` | `/api/sessions/{sessionKey}/laps?driver=44` | Voltas de um piloto (gráficos) |
+| `GET` | `/api/sessions/{sessionKey}/laps?driver=44&until=...` | Voltas de um piloto com stint e composto (gráfico do painel em foco). `until` = tempo virtual da sala: o corte é no servidor, para não entregar o resto da corrida antes da hora |
 | `POST` | `/api/rooms` | Cria uma sala de replay pausada `{sessionKey, speed}` e retorna o status com o `id` |
 | `GET` | `/api/rooms` | Lista as salas abertas |
 | `GET` | `/api/rooms/{roomId}` | Status do replay: tocando, velocidade, tempo virtual, época |
@@ -387,7 +395,9 @@ Tipos: `POSITION`, `INTERVAL`, `LOCATION`, `LAP_COMPLETED`, `STINT_STARTED`, `PI
 - `seq`: crescente dentro da sala. O cliente descarta deltas com `seq` menor ou igual ao do snapshot (seção 4.4).
 - `POSITIONS` leva todas as amostras do intervalo, cada uma com seu tempo virtual `t` (seção 4.4).
 - Também existem `TRACK_STATUS` (`GREEN`, `SAFETY_CAR`, `SAFETY_CAR_ENDING`, `VIRTUAL_SAFETY_CAR`, `VIRTUAL_SAFETY_CAR_ENDING`, `RED_FLAG`, `CHEQUERED`) e `WEATHER`.
-- Campos de `DRIVER_UPDATE.changes`: `position`, `gapToLeader`, `interval`, `lapsDown`, `lap` (volta em andamento), `lastLap`, `bestLap`, `compound`, `tyreAge`, `stint`, `pitStops`, `pace`, `paceDelta`, `degradation`, `lapsToCatch`.
+- Campos de `DRIVER_UPDATE.changes`: `position`, `gapToLeader`, `interval`, `lapsDown`, `lap` (volta em andamento), `lastLap`, `bestLap`, `compound`, `tyreAge`, `stint`, `pitStops`, `pace`, `paceDelta`, `degradation`, `lapsToCatch`, `pitWindow`, `retired`.
+- `INSIGHT.type`: `UNDERCUT_THREAT` (com `interval`, `tyreAge`, `degradation`, `targetDegradation`, `lap`), `PIT_WINDOW_OPEN` (`tyreAge`, `degradation`, `pitLoss`, `lap`) e `RETIREMENT` (`lapsCompleted`). O `text` é um resumo em português com números de carro; o frontend monta o texto com as siglas.
+- `SNAPSHOT.feed`: últimas 40 mensagens `RACE_CONTROL` e `INSIGHT`, da mais antiga para a mais recente.
 
 ### Comandos do cliente
 
