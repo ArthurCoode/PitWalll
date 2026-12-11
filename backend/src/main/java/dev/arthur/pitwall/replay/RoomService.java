@@ -109,11 +109,42 @@ public class RoomService {
 		return room.status();
 	}
 
-	/**
-	 * Executa um comando do contrato ({@code PLAY}, {@code PAUSE}, {@code SPEED}). É a mesma regra
-	 * para o REST e para o WebSocket.
-	 */
+	/** SEEK para o início da volta {@code lap} do líder. */
+	public ReplayRoom.Status seekToLap(UUID id, int lap) {
+		ReplayRoom room = room(id);
+		Instant target = events.findLapStart(room.sessionKey(), lap)
+			.orElseThrow(() -> new RoomExceptions.InvalidCommand("A volta " + lap + " não existe nesta sessão"));
+		room.seek(target);
+		return room.status();
+	}
+
+	/** SEEK para um instante de corrida (limitado ao intervalo do replay). */
+	public ReplayRoom.Status seekTo(UUID id, Instant target) {
+		ReplayRoom room = room(id);
+		room.seek(target);
+		return room.status();
+	}
+
+	/** Comando do contrato: {@code {"cmd": "SEEK", "lap": 40}} ou {@code {"cmd": "SEEK", "at": "..."}}. */
+	public record Command(String cmd, Integer value, Integer lap, Instant at) {
+
+		public Command(String cmd, Integer value) {
+			this(cmd, value, null, null);
+		}
+
+	}
+
 	public ReplayRoom.Status execute(UUID id, String cmd, Integer value) {
+		return execute(id, new Command(cmd, value));
+	}
+
+	/**
+	 * Executa um comando do contrato ({@code PLAY}, {@code PAUSE}, {@code SPEED}, {@code SEEK}). É a
+	 * mesma regra para o REST e para o WebSocket.
+	 */
+	public ReplayRoom.Status execute(UUID id, Command command) {
+		String cmd = command.cmd();
+		Integer value = command.value();
 		return switch (cmd == null ? "" : cmd) {
 			case "PLAY" -> play(id);
 			case "PAUSE" -> pause(id);
@@ -123,7 +154,16 @@ public class RoomService {
 				}
 				yield setSpeed(id, value);
 			}
-			case "SEEK", "FOCUS" -> throw new RoomExceptions.InvalidCommand(cmd + " ainda não é suportado");
+			case "SEEK" -> {
+				if (command.lap() != null) {
+					yield seekToLap(id, command.lap());
+				}
+				if (command.at() != null) {
+					yield seekTo(id, command.at());
+				}
+				throw new RoomExceptions.InvalidCommand("SEEK exige o campo lap ou at");
+			}
+			case "FOCUS" -> throw new RoomExceptions.InvalidCommand(cmd + " ainda não é suportado");
 			default -> throw new RoomExceptions.InvalidCommand("Comando desconhecido: " + cmd);
 		};
 	}

@@ -26,7 +26,15 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ReplayEventRepository {
 
-	private static final String EVENTS_SQL = """
+	private static final String LOCATION_SQL = """
+			  UNION ALL
+			  SELECT ts, 'LOCATION', 3, driver_number,
+			         json_build_object('x', x, 'y', y, 'z', z)::text
+			    FROM car_location
+			   WHERE session_key = :sk AND ts > :from AND ts <= :to
+			""";
+
+	private static final String EVENTS_SQL_TEMPLATE = """
 			SELECT ts, type, driver_number, payload FROM (
 			  SELECT ts, 'POSITION' AS type, 1 AS ord, driver_number,
 			         json_build_object('position', position)::text AS payload
@@ -37,11 +45,7 @@ public class ReplayEventRepository {
 			         json_build_object('gapToLeader', gap_to_leader, 'interval', interval_ahead, 'lapsDown', laps_down)::text
 			    FROM intervals
 			   WHERE session_key = :sk AND ts > :from AND ts <= :to
-			  UNION ALL
-			  SELECT ts, 'LOCATION', 3, driver_number,
-			         json_build_object('x', x, 'y', y, 'z', z)::text
-			    FROM car_location
-			   WHERE session_key = :sk AND ts > :from AND ts <= :to
+			%s
 			  UNION ALL
 			  SELECT completed_at, 'LAP_COMPLETED', 4, driver_number,
 			         json_build_object('lapNumber', lap_number, 'lapDuration', lap_duration, 'sector1', sector1,
@@ -79,6 +83,11 @@ public class ReplayEventRepository {
 			) e
 			ORDER BY ts, ord, driver_number NULLS FIRST
 			""";
+
+	private static final String EVENTS_SQL = EVENTS_SQL_TEMPLATE.formatted(LOCATION_SQL);
+
+	/** Os mesmos eventos sem as posições no mapa (~80% das linhas), para reconstruir o estado no SEEK. */
+	private static final String STATE_EVENTS_SQL = EVENTS_SQL_TEMPLATE.formatted("");
 
 	/**
 	 * Último valor conhecido de cada piloto até {@code at}: posição, intervalo e clima. Exemplo: o grid
@@ -127,7 +136,35 @@ public class ReplayEventRepository {
 	}
 
 	public List<ReplayEvent> findBetween(int sessionKey, long epoch, Instant from, Instant to) {
-		return jdbc.sql(EVENTS_SQL)
+		return find(EVENTS_SQL, sessionKey, epoch, from, to);
+	}
+
+	/** Como {@link #findBetween}, sem as posições no mapa. */
+	public List<ReplayEvent> findStateEventsBetween(int sessionKey, long epoch, Instant from, Instant to) {
+		return find(STATE_EVENTS_SQL, sessionKey, epoch, from, to);
+	}
+
+	/**
+	 * Alvo do SEEK por volta: o instante em que o líder completa a volta {@code lap - 1} (o mesmo
+	 * {@code ts} do evento {@code LAP_COMPLETED}, que entra porque o intervalo é fechado à direita). O
+	 * {@code date_start} da volta seguinte não serve: na OpenF1 ele vem alguns décimos antes do fim
+	 * calculado da anterior, e o líder apareceria uma volta atrás. Volta 1 = largada.
+	 */
+	public Optional<Instant> findLapStart(int sessionKey, int lap) {
+		String sql = lap <= 1 ? """
+				SELECT date_start AS start FROM laps
+				 WHERE session_key = ? AND lap_number = ? AND date_start IS NOT NULL
+				 ORDER BY date_start LIMIT 1
+				""" : """
+				SELECT date_start + make_interval(secs => lap_duration::float8) AS start FROM laps
+				 WHERE session_key = ? AND lap_number = ? - 1 AND date_start IS NOT NULL AND lap_duration IS NOT NULL
+				 ORDER BY start LIMIT 1
+				""";
+		return jdbc.sql(sql).params(sessionKey, Math.max(lap, 1)).query((rs, row) -> instant(rs, "start")).optional();
+	}
+
+	private List<ReplayEvent> find(String sql, int sessionKey, long epoch, Instant from, Instant to) {
+		return jdbc.sql(sql)
 			.param("sk", sessionKey)
 			.param("from", from.atOffset(ZoneOffset.UTC))
 			.param("to", to.atOffset(ZoneOffset.UTC))

@@ -12,6 +12,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
+import dev.arthur.pitwall.shared.RaceHistory;
 import dev.arthur.pitwall.shared.RoomLifecycle;
 import dev.arthur.pitwall.shared.Sleeper;
 import jakarta.annotation.PreDestroy;
@@ -39,9 +40,12 @@ class ProcessingManager {
 
 	private final JdbcClient jdbc;
 
+	private final RaceHistory history;
+
 	ProcessingManager(StringRedisTemplate redis, RaceStateStore store, JsonMapper json, ProcessingProperties properties,
-			JdbcClient jdbc) {
+			JdbcClient jdbc, RaceHistory history) {
 		this.jdbc = jdbc;
+		this.history = history;
 		this.redis = redis;
 		this.store = store;
 		this.json = json;
@@ -50,8 +54,8 @@ class ProcessingManager {
 
 	@EventListener
 	void onRoomOpened(RoomLifecycle.RoomOpened event) {
-		RoomProcessor processor = new RoomProcessor(event.roomId(), redis, store, json, properties,
-				raceDistance(event.sessionKey()));
+		RoomProcessor processor = new RoomProcessor(event.roomId(), event.sessionKey(), redis, store, json, properties,
+				raceDistance(event.sessionKey()), history);
 		Thread thread = Thread.ofVirtual()
 			.name("processor-" + event.roomId())
 			.start(() -> processor.run(Sleeper.SYSTEM));

@@ -40,8 +40,10 @@ public final class ReplayRoom {
 
 	private final Duration maxStep;
 
-	/** Época atual. Fica em 0 até o SEEK existir; a partir daí, cada SEEK incrementa. */
-	private final long epoch = 0;
+	/** Época atual: cada SEEK incrementa. Eventos e mensagens de época anterior são descartados. */
+	private volatile long epoch;
+
+	private final Instant start;
 
 	private Instant cursor;
 
@@ -58,7 +60,36 @@ public final class ReplayRoom {
 		this.events = events;
 		this.publisher = publisher;
 		this.maxStep = maxStep;
+		this.start = start;
 		this.cursor = start;
+	}
+
+	/**
+	 * Pula para {@code target} (limitado ao intervalo do replay). Mantém play/pause e velocidade.
+	 *
+	 * <p>Publica um único evento {@code SEEK} da época nova; quem reconstrói o estado até o destino é o
+	 * processador, lendo o histórico direto do banco. Depois do marcador, o loop continua publicando a
+	 * partir do destino, já na época nova. Como o método é {@code synchronized} com o {@link #tick()},
+	 * nenhum evento da época antiga sai depois do marcador.
+	 */
+	public synchronized void seek(Instant target) {
+		Instant to = target.isBefore(start) ? start : min(target, end);
+		epoch++;
+		clock.seek(to);
+		cursor = to;
+		finished = false;
+		// O estado de partida faz parte da reconstrução; não é publicado de novo.
+		baselinePublished = true;
+		publisher.publish(id, List.of(new ReplayEvent(ReplayEvent.VERSION, epoch, SEEK, sessionKey, null, to,
+				"{\"from\":\"" + start + "\"}")));
+		log.info("Sala {} pulou para {} (época {})", id, to, epoch);
+	}
+
+	/** Tipo do evento de controle publicado a cada SEEK. */
+	public static final String SEEK = "SEEK";
+
+	public int sessionKey() {
+		return sessionKey;
 	}
 
 	/**

@@ -19,6 +19,7 @@ import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import dev.arthur.pitwall.shared.RaceHistory;
 import dev.arthur.pitwall.shared.RedisKeys;
 import dev.arthur.pitwall.shared.Sleeper;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,24 +54,34 @@ final class RoomProcessor {
 
 	private final ProcessingProperties properties;
 
-	private final RaceState state;
+	/** Trocado inteiro a cada SEEK (o estado é reconstruído do zero na época nova). */
+	private RaceState state;
+
+	private final int sessionKey;
+
+	private final Integer raceDistance;
+
+	/** Nulo nos testes que não usam SEEK. */
+	private final RaceHistory history;
 
 	private final String eventsKey;
 
 	RoomProcessor(UUID roomId, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
 			ProcessingProperties properties) {
-		this(roomId, redis, store, json, properties, null);
+		this(roomId, 0, redis, store, json, properties, null, null);
 	}
 
-	RoomProcessor(UUID roomId, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
-			ProcessingProperties properties, Integer raceDistance) {
+	RoomProcessor(UUID roomId, int sessionKey, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
+			ProcessingProperties properties, Integer raceDistance, RaceHistory history) {
 		this.roomId = roomId;
+		this.sessionKey = sessionKey;
+		this.raceDistance = raceDistance;
+		this.history = history;
 		this.redis = redis;
 		this.store = store;
 		this.json = json;
 		this.properties = properties;
-		this.state = new RaceState(properties.paceWindow(), properties.fuelEffectPerLap());
-		this.state.raceDistance(raceDistance);
+		this.state = newState();
 		this.eventsKey = RedisKeys.events(roomId);
 	}
 
@@ -120,12 +131,66 @@ final class RoomProcessor {
 			return 0;
 		}
 		List<String> ackIds = new ArrayList<>(records.size());
+		boolean reset = false;
 		for (MapRecord<String, Object, Object> record : records) {
 			ackIds.add(record.getId().getValue());
-			state.apply(parse(record));
+			IncomingEvent event = parse(record);
+			if (isSeek(event)) {
+				rebuild(event);
+				reset = true;
+			}
+			else {
+				state.apply(event);
+			}
 		}
-		store.commit(roomId, state, state.drain(positionsDue()), ackIds);
+		if (reset) {
+			// Os eventos da época nova que vieram no mesmo lote já estão no estado; o snapshot cobre
+			// tudo, então os deltas deste lote não são publicados.
+			state.drain(false);
+			store.commitReset(roomId, state, ackIds);
+		}
+		else {
+			store.commit(roomId, state, state.drain(positionsDue()), ackIds);
+		}
 		return records.size();
+	}
+
+	private boolean isSeek(IncomingEvent event) {
+		return SEEK.equals(event.type()) && event.epoch() > state.epoch() && !state.seen(event.streamId())
+				&& history != null;
+	}
+
+	static final String SEEK = "SEEK";
+
+	/**
+	 * SEEK por reprocessamento: estado novo na época do marcador, reconstruído com o histórico do
+	 * banco até o destino. Não passa pelo Redis: são dezenas de milhares de eventos.
+	 */
+	private void rebuild(IncomingEvent seek) {
+		long started = System.nanoTime();
+		Instant from = Instant.parse(seek.text("from"));
+		List<IncomingEvent> events = history.until(sessionKey, from, seek.ts())
+			.stream()
+			.map(e -> new IncomingEvent(null, seek.epoch(), e.type(), e.driverNumber(), e.ts(), payload(e.payload())))
+			.toList();
+		long loaded = System.nanoTime();
+		RaceState fresh = newState();
+		fresh.restore(state.seq(), seek.streamId(), seek.epoch());
+		fresh.rebuild(events, seek.ts());
+		state = fresh;
+		log.info("SEEK para {}: {} eventos, leitura {} ms, reconstrução {} ms", seek.ts(), events.size(),
+				(loaded - started) / 1_000_000, (System.nanoTime() - loaded) / 1_000_000);
+	}
+
+	private RaceState newState() {
+		RaceState fresh = new RaceState(properties.paceWindow(), properties.fuelEffectPerLap());
+		fresh.raceDistance(raceDistance);
+		return fresh;
+	}
+
+	@SuppressWarnings("unchecked")
+	private Map<String, Object> payload(String text) {
+		return text == null ? Map.of() : json.readValue(text, Map.class);
 	}
 
 	/**

@@ -85,6 +85,45 @@ public class RaceStateStore {
 		});
 	}
 
+	/**
+	 * Depois de um SEEK: substitui o hash inteiro pelo estado reconstruído e publica um
+	 * {@code SNAPSHOT} no stream de atualizações, tudo na mesma transação. Os navegadores recebem o
+	 * snapshot como qualquer mensagem e trocam o estado de uma vez.
+	 */
+	void commitReset(UUID roomId, RaceState state, List<String> ackIds) {
+		Map<String, String> fields = new LinkedHashMap<>();
+		Map<String, Object> meta = state.meta();
+		List<Map<String, Object>> drivers = state.views();
+		drivers.forEach(view -> fields.put(DRIVER_PREFIX + view.get("driverNumber"), json.writeValueAsString(view)));
+		meta.put("seq", state.nextSeq());
+		fields.put(META, json.writeValueAsString(meta));
+		String snapshot = json.writeValueAsString(snapshot(meta, new ArrayList<>(drivers)));
+		String stateKey = RedisKeys.state(roomId);
+		String updatesKey = RedisKeys.updates(roomId);
+		String eventsKey = RedisKeys.events(roomId);
+
+		redis.execute(new SessionCallback<List<Object>>() {
+
+			@Override
+			@SuppressWarnings({ "unchecked", "rawtypes" })
+			public List<Object> execute(RedisOperations operations) throws DataAccessException {
+				RedisOperations<String, String> ops = operations;
+				ops.multi();
+				ops.delete(stateKey);
+				ops.opsForHash().putAll(stateKey, fields);
+				ops.opsForStream().add(StreamRecords.newRecord().in(updatesKey).ofMap(Map.of(UPDATE_FIELD, snapshot)));
+				ops.opsForStream().trim(updatesKey, updatesMaxLength, true);
+				if (!ackIds.isEmpty()) {
+					ops.opsForStream()
+						.acknowledge(eventsKey, RedisKeys.PROCESSORS_GROUP,
+								ackIds.stream().map(RecordId::of).toArray(RecordId[]::new));
+				}
+				return ops.exec();
+			}
+
+		});
+	}
+
 	/** Metadados gravados, para o consumidor continuar a numeração ao reiniciar. */
 	@SuppressWarnings("unchecked")
 	Optional<Map<String, Object>> readMeta(UUID roomId) {
@@ -109,6 +148,10 @@ public class RaceStateStore {
 				drivers.add(json.readValue((String) value, Map.class));
 			}
 		});
+		return Optional.of(snapshot(meta, drivers));
+	}
+
+	private static Map<String, Object> snapshot(Map<String, Object> meta, List<Map<String, Object>> drivers) {
 		drivers.sort(Comparator.comparing(d -> (Integer) d.get("position"),
 				Comparator.nullsLast(Comparator.naturalOrder())));
 
@@ -125,7 +168,7 @@ public class RaceStateStore {
 		snapshot.put("race", race);
 		snapshot.put("drivers", drivers);
 		snapshot.put("feed", meta.getOrDefault("feed", List.of()));
-		return Optional.of(snapshot);
+		return snapshot;
 	}
 
 	void delete(UUID roomId) {

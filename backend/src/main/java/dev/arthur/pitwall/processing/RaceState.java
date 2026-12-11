@@ -1,25 +1,26 @@
 package dev.arthur.pitwall.processing;
 
-import dev.arthur.pitwall.domain.UndercutRule;
-import dev.arthur.pitwall.domain.Retirement;
-import dev.arthur.pitwall.domain.PitWindow;
-import java.util.Set;
-import java.util.Locale;
-import java.util.HashSet;
-import java.util.Deque;
-import java.util.ArrayDeque;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 
 import dev.arthur.pitwall.domain.NeutralizationTimeline;
+import dev.arthur.pitwall.domain.PitWindow;
+import dev.arthur.pitwall.domain.Retirement;
 import dev.arthur.pitwall.domain.TyreDegradation;
+import dev.arthur.pitwall.domain.UndercutRule;
 
 /**
  * Estado da corrida numa sala. Recebe eventos em ordem e, ao fim de cada lote, produz as
@@ -107,10 +108,13 @@ final class RaceState {
 	 * último aplicado) ou de uma época anterior (emitido antes de um SEEK).
 	 */
 	boolean apply(IncomingEvent event) {
-		if (lastEventId != null && event.streamId().compareTo(lastEventId) <= 0) {
-			return false;
+		// Sem streamId = evento do histórico (reconstrução no SEEK), que não passou pelo stream.
+		if (event.streamId() != null) {
+			if (seen(event.streamId())) {
+				return false;
+			}
+			lastEventId = event.streamId();
 		}
-		lastEventId = event.streamId();
 		if (event.epoch() < epoch) {
 			return false;
 		}
@@ -229,6 +233,52 @@ final class RaceState {
 			m.put("seq", ++seq);
 		}
 		return new Batch(messages, changedDrivers);
+	}
+
+	/** Janela de tempo de corrida entre os recálculos durante uma reconstrução. */
+	static final Duration REBUILD_STEP = Duration.ofSeconds(5);
+
+	/**
+	 * Reconstrói o estado aplicando o histórico até {@code until} (SEEK). As mensagens geradas no
+	 * caminho são descartadas, mas o feed e os insights já disparados ficam: o recálculo a cada
+	 * {@link #REBUILD_STEP} de corrida reproduz o que a sala teria visto tocando até ali.
+	 */
+	void rebuild(List<IncomingEvent> history, Instant until) {
+		Instant nextDrain = null;
+		for (IncomingEvent event : history) {
+			if (nextDrain == null) {
+				nextDrain = event.ts().plus(REBUILD_STEP);
+			}
+			else if (event.ts().isAfter(nextDrain)) {
+				drain(false);
+				nextDrain = event.ts().plus(REBUILD_STEP);
+			}
+			apply(event);
+		}
+		drain(false);
+		virtualTime = until;
+	}
+
+	boolean seen(StreamId id) {
+		return lastEventId != null && id.compareTo(lastEventId) <= 0;
+	}
+
+	long epoch() {
+		return epoch;
+	}
+
+	long seq() {
+		return seq;
+	}
+
+	/** Reserva o próximo seq (para o SNAPSHOT publicado depois de um SEEK). */
+	long nextSeq() {
+		return ++seq;
+	}
+
+	/** Visão de todos os pilotos. */
+	List<Map<String, Object>> views() {
+		return drivers.values().stream().map(DriverTracker::view).toList();
 	}
 
 	/** Visão atual de um piloto (usado nos testes e em diagnósticos). */

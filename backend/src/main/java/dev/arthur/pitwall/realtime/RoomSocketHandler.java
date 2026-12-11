@@ -1,5 +1,7 @@
 package dev.arthur.pitwall.realtime;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -78,7 +80,10 @@ class RoomSocketHandler extends TextWebSocketHandler {
 				return;
 			}
 			JsonNode value = command.path("value");
-			rooms.execute(roomId, cmd, value.isNumber() ? value.asInt() : null);
+			JsonNode lap = command.path("lap");
+			JsonNode at = command.path("at");
+			rooms.execute(roomId, new RoomService.Command(cmd, value.isNumber() ? value.asInt() : null,
+					lap.isNumber() ? lap.asInt() : null, at.isString() ? parseInstant(at.asString()) : null));
 			hub.broadcastStatus(roomId);
 		}
 		catch (JacksonException e) {
@@ -89,6 +94,15 @@ class RoomSocketHandler extends TextWebSocketHandler {
 		}
 		catch (RoomExceptions.RoomNotFound e) {
 			client.close(RoomChannel.ROOM_CLOSED);
+		}
+	}
+
+	private static Instant parseInstant(String text) {
+		try {
+			return Instant.parse(text);
+		}
+		catch (DateTimeParseException e) {
+			throw new RoomExceptions.InvalidCommand("Instante inválido: " + text);
 		}
 	}
 

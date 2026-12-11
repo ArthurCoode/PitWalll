@@ -62,6 +62,12 @@ public final class VirtualClock {
 		}
 	}
 
+	/** Põe o relógio em {@code virtualTime}, mantendo velocidade e play/pause (SEEK). */
+	public synchronized void seek(Instant virtualTime) {
+		virtualAnchor = virtualTime;
+		realAnchor = realClock.instant();
+	}
+
 	public synchronized void setSpeed(int newSpeed) {
 		validate(newSpeed);
 		virtualAnchor = now();

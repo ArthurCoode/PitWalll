@@ -1,5 +1,6 @@
 package dev.arthur.pitwall.api;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
@@ -34,7 +35,7 @@ class RoomController {
 	}
 
 	/** Mesmo formato dos comandos do cliente no contrato (docs/plano.md, seção 5). */
-	record CommandRequest(@NotBlank String cmd, Integer value) {
+	record CommandRequest(@NotBlank String cmd, Integer value, Integer lap, Instant at) {
 	}
 
 	private final RoomService rooms;
@@ -75,7 +76,7 @@ class RoomController {
 
 	@PostMapping("/{id}/commands")
 	ReplayRoom.Status command(@PathVariable UUID id, @Valid @RequestBody CommandRequest request) {
-		return rooms.execute(id, request.cmd(), request.value());
+		return rooms.execute(id, new RoomService.Command(request.cmd(), request.value(), request.lap(), request.at()));
 	}
 
 	@DeleteMapping("/{id}")

@@ -62,6 +62,18 @@ class VirtualClockTest {
 	}
 
 	@Test
+	void seekMovesTheClockAndKeepsPlayingAtTheSameSpeed() {
+		clock.setSpeed(5);
+		clock.play();
+		real.advance(Duration.ofSeconds(2));
+		clock.seek(SESSION.plusSeconds(3_000));
+		real.advance(Duration.ofSeconds(2));
+
+		assertThat(clock.playing()).isTrue();
+		assertThat(clock.now()).isEqualTo(SESSION.plusSeconds(3_010));
+	}
+
+	@Test
 	void rejectsSpeedsOutsideTheAllowedSet() {
 		assertThatThrownBy(() -> clock.setSpeed(3)).isInstanceOf(InvalidSpeedException.class);
 		assertThatThrownBy(() -> new VirtualClock(real, SESSION, 0)).isInstanceOf(InvalidSpeedException.class);
