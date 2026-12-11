@@ -12,7 +12,10 @@ import org.springframework.stereotype.Component;
 
 import dev.arthur.pitwall.processing.RaceStateStore;
 import dev.arthur.pitwall.replay.RoomService;
+import dev.arthur.pitwall.shared.PitwallMetrics;
 import dev.arthur.pitwall.shared.RoomLifecycle;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -36,7 +39,8 @@ class RoomHub {
 	private final RealtimeProperties properties;
 
 	RoomHub(StringRedisTemplate redis, JsonMapper json, RoomService rooms, RaceStateStore raceState,
-			RealtimeProperties properties) {
+			RealtimeProperties properties, MeterRegistry metrics) {
+		Gauge.builder(PitwallMetrics.WS_CONNECTIONS, this, RoomHub::connections).register(metrics);
 		this.redis = redis;
 		this.json = json;
 		this.rooms = rooms;
@@ -90,6 +94,11 @@ class RoomHub {
 		if (channel != null) {
 			channel.broadcastStatus();
 		}
+	}
+
+	/** Navegadores conectados, somando todas as salas. */
+	synchronized int connections() {
+		return channels.values().stream().mapToInt(RoomChannel::size).sum();
 	}
 
 	synchronized int connectedRooms() {

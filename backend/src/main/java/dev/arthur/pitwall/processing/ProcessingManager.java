@@ -8,13 +8,18 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
+import org.springframework.data.redis.connection.stream.StreamInfo;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
+import dev.arthur.pitwall.shared.PitwallMetrics;
 import dev.arthur.pitwall.shared.RaceHistory;
+import dev.arthur.pitwall.shared.RedisKeys;
 import dev.arthur.pitwall.shared.RoomLifecycle;
 import dev.arthur.pitwall.shared.Sleeper;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,8 +47,14 @@ class ProcessingManager {
 
 	private final RaceHistory history;
 
+	private final MeterRegistry metrics;
+
 	ProcessingManager(StringRedisTemplate redis, RaceStateStore store, JsonMapper json, ProcessingProperties properties,
-			JdbcClient jdbc, RaceHistory history) {
+			JdbcClient jdbc, RaceHistory history, MeterRegistry metrics) {
+		this.metrics = metrics;
+		Gauge.builder(PitwallMetrics.CONSUMER_LAG, this, ProcessingManager::consumerLag)
+			.description("Eventos ainda não confirmados pelos processadores, somando todas as salas")
+			.register(metrics);
 		this.jdbc = jdbc;
 		this.history = history;
 		this.redis = redis;
@@ -55,12 +66,37 @@ class ProcessingManager {
 	@EventListener
 	void onRoomOpened(RoomLifecycle.RoomOpened event) {
 		RoomProcessor processor = new RoomProcessor(event.roomId(), event.sessionKey(), redis, store, json, properties,
-				raceDistance(event.sessionKey()), history);
+				raceDistance(event.sessionKey()), history, metrics);
 		Thread thread = Thread.ofVirtual()
 			.name("processor-" + event.roomId())
 			.start(() -> processor.run(Sleeper.SYSTEM));
 		processors.put(event.roomId(), thread);
 		log.info("Processador iniciado para a sala {}", event.roomId());
+	}
+
+	/**
+	 * Atraso dos consumidores: para cada sala, {@code lag} (entradas ainda não entregues ao grupo) +
+	 * pendentes (entregues, sem ACK), lidos do {@code XINFO GROUPS}. Calculado só quando alguém lê a
+	 * métrica (scrape do Prometheus ou a página de engenharia), nunca no caminho do processamento.
+	 */
+	double consumerLag() {
+		return processors.keySet().stream().mapToLong(roomId -> lag(redis, roomId)).sum();
+	}
+
+	/** Atraso do processador de uma sala; 0 se o stream ou o grupo ainda não existem (ou já sumiram). */
+	static long lag(StringRedisTemplate redis, UUID roomId) {
+		try {
+			for (StreamInfo.XInfoGroup group : redis.opsForStream().groups(RedisKeys.events(roomId))) {
+				if (RedisKeys.PROCESSORS_GROUP.equals(group.groupName())) {
+					Object lag = group.getRaw().get("lag");
+					return (lag instanceof Number n ? n.longValue() : 0) + group.pendingCount();
+				}
+			}
+		}
+		catch (RuntimeException e) {
+			// Sala fechando (stream já apagado): não entra na soma.
+		}
+		return 0;
 	}
 
 	/**

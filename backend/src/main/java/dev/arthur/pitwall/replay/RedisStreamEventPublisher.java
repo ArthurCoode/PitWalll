@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.data.redis.connection.RedisStreamCommands.XAddOptions;
 import org.springframework.data.redis.connection.stream.StreamRecords;
@@ -11,7 +12,9 @@ import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
+import dev.arthur.pitwall.shared.PitwallMetrics;
 import dev.arthur.pitwall.shared.RedisKeys;
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -36,7 +39,11 @@ class RedisStreamEventPublisher implements EventPublisher {
 
 	private final XAddOptions trimming;
 
-	RedisStreamEventPublisher(StringRedisTemplate redis, JsonMapper json, ReplayProperties properties) {
+	private final MeterRegistry metrics;
+
+	RedisStreamEventPublisher(StringRedisTemplate redis, JsonMapper json, ReplayProperties properties,
+			MeterRegistry metrics) {
+		this.metrics = metrics;
 		this.redis = redis;
 		this.json = json;
 		this.trimming = XAddOptions.maxlen(properties.streamMaxLength()).approximateTrimming(true);
@@ -57,6 +64,9 @@ class RedisStreamEventPublisher implements EventPublisher {
 			}
 			return null;
 		});
+		events.stream()
+			.collect(Collectors.groupingBy(ReplayEvent::type, Collectors.counting()))
+			.forEach((type, count) -> metrics.counter(PitwallMetrics.EVENTS_PUBLISHED, "type", type).increment(count));
 	}
 
 	@Override

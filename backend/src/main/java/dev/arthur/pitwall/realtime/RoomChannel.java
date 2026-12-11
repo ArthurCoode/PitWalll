@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.Limit;
 import org.springframework.data.redis.connection.stream.MapRecord;
@@ -84,6 +85,10 @@ final class RoomChannel {
 		clients.remove(client);
 	}
 
+	int size() {
+		return clients.size();
+	}
+
 	boolean isEmpty() {
 		return clients.isEmpty();
 	}
@@ -111,6 +116,7 @@ final class RoomChannel {
 	}
 
 	private void run() {
+		MDC.put("roomId", roomId.toString());
 		long nextStatus = 0;
 		while (!Thread.currentThread().isInterrupted()) {
 			try {

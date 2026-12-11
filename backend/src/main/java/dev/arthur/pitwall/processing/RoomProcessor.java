@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,9 +20,14 @@ import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import dev.arthur.pitwall.shared.PitwallMetrics;
 import dev.arthur.pitwall.shared.RaceHistory;
 import dev.arthur.pitwall.shared.RedisKeys;
 import dev.arthur.pitwall.shared.Sleeper;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -64,15 +70,24 @@ final class RoomProcessor {
 	/** Nulo nos testes que não usam SEEK. */
 	private final RaceHistory history;
 
+	private final Counter processed;
+
+	private final Timer batchDuration;
+
 	private final String eventsKey;
 
 	RoomProcessor(UUID roomId, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
 			ProcessingProperties properties) {
-		this(roomId, 0, redis, store, json, properties, null, null);
+		this(roomId, 0, redis, store, json, properties, null, null, new SimpleMeterRegistry());
 	}
 
 	RoomProcessor(UUID roomId, int sessionKey, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
-			ProcessingProperties properties, Integer raceDistance, RaceHistory history) {
+			ProcessingProperties properties, Integer raceDistance, RaceHistory history, MeterRegistry metrics) {
+		this.processed = metrics.counter(PitwallMetrics.EVENTS_PROCESSED);
+		this.batchDuration = Timer.builder(PitwallMetrics.PROCESSING_DURATION)
+			.description("Duração de um lote do processador: aplicar os eventos e gravar no Redis")
+			.publishPercentiles(0.5, 0.95)
+			.register(metrics);
 		this.roomId = roomId;
 		this.sessionKey = sessionKey;
 		this.raceDistance = raceDistance;
@@ -130,6 +145,7 @@ final class RoomProcessor {
 		if (records == null || records.isEmpty()) {
 			return 0;
 		}
+		long started = System.nanoTime();
 		List<String> ackIds = new ArrayList<>(records.size());
 		boolean reset = false;
 		for (MapRecord<String, Object, Object> record : records) {
@@ -152,6 +168,8 @@ final class RoomProcessor {
 		else {
 			store.commit(roomId, state, state.drain(positionsDue()), ackIds);
 		}
+		batchDuration.record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
+		processed.increment(records.size());
 		return records.size();
 	}
 

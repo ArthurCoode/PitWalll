@@ -19,9 +19,12 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import dev.arthur.pitwall.replay.ReplayEventRepository.ReplaySession;
+import dev.arthur.pitwall.shared.PitwallMetrics;
 import dev.arthur.pitwall.shared.RedisKeys;
 import dev.arthur.pitwall.shared.RoomLifecycle;
 import dev.arthur.pitwall.shared.Sleeper;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 
 /**
@@ -53,7 +56,8 @@ public class RoomService {
 	private final ApplicationEventPublisher lifecycle;
 
 	public RoomService(ReplayEventRepository events, EventPublisher publisher, StringRedisTemplate redis,
-			ReplayProperties properties, Clock clock, ApplicationEventPublisher lifecycle) {
+			ReplayProperties properties, Clock clock, ApplicationEventPublisher lifecycle, MeterRegistry metrics) {
+		Gauge.builder(PitwallMetrics.ROOMS_ACTIVE, rooms, Map::size).register(metrics);
 		this.lifecycle = lifecycle;
 		this.events = events;
 		this.publisher = publisher;
