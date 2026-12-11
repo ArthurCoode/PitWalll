@@ -1,13 +1,21 @@
 package dev.arthur.pitwall.api;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+
+import dev.arthur.pitwall.domain.PitLoss;
 
 /** Consultas de leitura para a tela de seleção e para o painel. */
 @Repository
@@ -47,6 +55,20 @@ class SessionCatalog {
 
 	/** Um stint até onde a corrida já chegou: {@code lapEnd} nunca passa da última volta completada. */
 	record StintBar(int driverNumber, int stint, String compound, int lapStart, int lapEnd, Integer tyreAgeAtStart) {
+	}
+
+	/** Distância para o líder ao fim de uma volta (diferença entre os instantes em que cada um a completou). */
+	record GapPoint(int driverNumber, int lapNumber, double gap) {
+	}
+
+	/** Setores da última volta completada, com os melhores do piloto e da corrida até o momento. */
+	record SectorTimes(int driverNumber, int lapNumber, Double sector1, Double sector2, Double sector3,
+			Double personalBest1, Double personalBest2, Double personalBest3, Double sessionBest1, Double sessionBest2,
+			Double sessionBest3) {
+	}
+
+	/** Perda estimada de uma parada; {@code seconds} é nulo até haver paradas suficientes. */
+	record PitLossEstimate(Double seconds, int stops) {
 	}
 
 	private final JdbcClient jdbc;
@@ -234,7 +256,122 @@ class SessionCatalog {
 			.list();
 	}
 
-	private static Double decimal(java.math.BigDecimal value) {
+	/**
+	 * Gaps volta a volta ("race trace"): para cada volta, quanto depois do primeiro carro a completá-la
+	 * cada piloto passou pela linha. Sai só da tabela de voltas: a volta N termina quando a N+1 começa
+	 * (ou no início + duração, na última). Pilotos com volta a menos aparecem com o gap real.
+	 */
+	List<GapPoint> gaps(int sessionKey, Instant until) {
+		return jdbc.sql("""
+				WITH ends AS (
+				  SELECT driver_number, lap_number,
+				         coalesce(lead(date_start) OVER (PARTITION BY driver_number ORDER BY lap_number),
+				                  date_start + make_interval(secs => lap_duration::float8)) AS ended_at
+				    FROM laps
+				   WHERE session_key = :sk
+				), done AS (
+				  SELECT * FROM ends WHERE ended_at IS NOT NULL AND ended_at <= :until
+				)
+				SELECT driver_number, lap_number,
+				       extract(epoch FROM ended_at - min(ended_at) OVER (PARTITION BY lap_number)) AS gap
+				  FROM done
+				 ORDER BY lap_number, driver_number
+				""")
+			.param("sk", sessionKey)
+			.param("until", until.atOffset(ZoneOffset.UTC))
+			.query((rs, i) -> new GapPoint(rs.getInt("driver_number"), rs.getInt("lap_number"),
+					Math.round(rs.getDouble("gap") * 1000) / 1000.0))
+			.list();
+	}
+
+	List<SectorTimes> sectors(int sessionKey, Instant until) {
+		return jdbc.sql("""
+				WITH done AS (
+				  SELECT driver_number, lap_number, sector1, sector2, sector3
+				    FROM laps
+				   WHERE session_key = :sk AND date_start IS NOT NULL AND lap_duration IS NOT NULL
+				     AND date_start + make_interval(secs => lap_duration::float8) <= :until
+				), last AS (
+				  SELECT DISTINCT ON (driver_number) * FROM done ORDER BY driver_number, lap_number DESC
+				), personal AS (
+				  SELECT driver_number, min(sector1) AS b1, min(sector2) AS b2, min(sector3) AS b3
+				    FROM done GROUP BY driver_number
+				), session AS (
+				  SELECT min(sector1) AS s1, min(sector2) AS s2, min(sector3) AS s3 FROM done
+				)
+				SELECT l.driver_number, l.lap_number, l.sector1, l.sector2, l.sector3,
+				       p.b1, p.b2, p.b3, s.s1, s.s2, s.s3
+				  FROM last l JOIN personal p USING (driver_number) CROSS JOIN session s
+				 ORDER BY l.driver_number
+				""")
+			.param("sk", sessionKey)
+			.param("until", until.atOffset(ZoneOffset.UTC))
+			.query((rs, i) -> new SectorTimes(rs.getInt("driver_number"), rs.getInt("lap_number"),
+					decimal(rs.getBigDecimal("sector1")), decimal(rs.getBigDecimal("sector2")),
+					decimal(rs.getBigDecimal("sector3")), decimal(rs.getBigDecimal("b1")),
+					decimal(rs.getBigDecimal("b2")), decimal(rs.getBigDecimal("b3")), decimal(rs.getBigDecimal("s1")),
+					decimal(rs.getBigDecimal("s2")), decimal(rs.getBigDecimal("s3"))))
+			.list();
+	}
+
+	/**
+	 * Perda de uma parada estimada das paradas já concluídas até {@code until} (a volta de saída
+	 * precisa estar completa). As voltas de referência são as limpas do mesmo piloto até 5 voltas
+	 * antes ou depois, sem as de entrada e saída.
+	 */
+	PitLossEstimate pitLoss(int sessionKey, Instant until) {
+		record Lap(int driver, int lap, double seconds, boolean pitOut) {
+		}
+		record PitStop(int driver, int lap, Double stationary) {
+		}
+		List<Lap> laps = jdbc.sql("""
+				SELECT driver_number, lap_number, lap_duration, coalesce(is_pit_out_lap, false) AS pit_out
+				  FROM laps
+				 WHERE session_key = :sk AND date_start IS NOT NULL AND lap_duration IS NOT NULL
+				   AND date_start + make_interval(secs => lap_duration::float8) <= :until
+				""")
+			.param("sk", sessionKey)
+			.param("until", until.atOffset(ZoneOffset.UTC))
+			.query((rs, i) -> new Lap(rs.getInt("driver_number"), rs.getInt("lap_number"),
+					rs.getDouble("lap_duration"), rs.getBoolean("pit_out")))
+			.list();
+		List<PitStop> stops = jdbc.sql("""
+				SELECT driver_number, lap_number, stop_duration FROM pit_stops
+				 WHERE session_key = :sk AND ts <= :until
+				""")
+			.param("sk", sessionKey)
+			.param("until", until.atOffset(ZoneOffset.UTC))
+			.query((rs, i) -> new PitStop(rs.getInt("driver_number"), rs.getInt("lap_number"),
+					decimal(rs.getBigDecimal("stop_duration"))))
+			.list();
+		Map<String, Lap> byKey = new HashMap<>();
+		laps.forEach(l -> byKey.put(l.driver() + ":" + l.lap(), l));
+		Set<String> pitLaps = new HashSet<>();
+		stops.forEach(s -> {
+			pitLaps.add(s.driver() + ":" + s.lap());
+			pitLaps.add(s.driver() + ":" + (s.lap() + 1));
+		});
+		List<PitLoss.Stop> samples = new ArrayList<>();
+		for (PitStop stop : stops) {
+			Lap in = byKey.get(stop.driver() + ":" + stop.lap());
+			Lap out = byKey.get(stop.driver() + ":" + (stop.lap() + 1));
+			if (in == null || out == null) {
+				continue;
+			}
+			List<Double> reference = laps.stream()
+				.filter(l -> l.driver() == stop.driver() && Math.abs(l.lap() - stop.lap()) <= 5 && !l.pitOut()
+						&& !pitLaps.contains(l.driver() + ":" + l.lap()))
+				.map(Lap::seconds)
+				.toList();
+			samples.add(new PitLoss.Stop(in.seconds(), out.seconds(), stop.stationary(),
+					reference));
+		}
+		return PitLoss.estimate(samples)
+			.map(e -> new PitLossEstimate(Math.round(e.seconds() * 1000) / 1000.0, e.stops()))
+			.orElse(new PitLossEstimate(null, 0));
+	}
+
+	private static Double decimal(BigDecimal value) {
 		return value == null ? null : value.doubleValue();
 	}
 

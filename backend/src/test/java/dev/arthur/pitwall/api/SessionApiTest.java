@@ -108,6 +108,34 @@ class SessionApiTest {
 				.containsEntry("lapStart", 1)
 				.containsEntry("lapEnd", 2));
 
+		// Gaps: a volta 1 termina quando a 2 começa (12:04); a 2 termina às 12:06, depois do corte.
+		List<Map<String, Object>> gaps = http().get()
+			.uri("/api/sessions/{key}/gaps?until={until}", SESSION, lap2Done)
+			.retrieve()
+			.body(new ParameterizedTypeReference<>() {
+			});
+		assertThat(gaps).hasSize(3)
+			.allSatisfy(g -> assertThat(g).containsEntry("lapNumber", 1).containsEntry("gap", 0.0));
+
+		// Setores: última volta completada (a 2) e os melhores até aqui.
+		List<Map<String, Object>> sectors = http().get()
+			.uri("/api/sessions/{key}/sectors?until={until}", SESSION, lap2Done)
+			.retrieve()
+			.body(new ParameterizedTypeReference<>() {
+			});
+		assertThat(sectors).hasSize(3)
+			.allSatisfy(s -> assertThat(s).containsEntry("lapNumber", 2)
+				.containsEntry("sector1", 19.1)
+				.containsEntry("personalBest2", 38.9)
+				.containsEntry("sessionBest3", 17.1));
+
+		// Perda no pit: a única parada não tem voltas limpas de referência, então ainda não há estimativa.
+		Map<String, Object> pitLoss = http().get()
+			.uri("/api/sessions/{key}/pit-loss?until={until}", SESSION, lap2Done)
+			.retrieve()
+			.body(Map.class);
+		assertThat(pitLoss).containsEntry("seconds", null).containsEntry("stops", 0);
+
 		Map<String, Object> track = http().get().uri("/api/sessions/{key}/track", SESSION).retrieve().body(Map.class);
 		assertThat(track).containsKeys("driverNumber", "lapNumber");
 		assertThat((List<?>) track.get("points")).isNotEmpty();

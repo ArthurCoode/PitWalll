@@ -65,6 +65,35 @@ class SessionController {
 		return catalog.strategy(sessionKey, orEnd(until));
 	}
 
+	/** Gap para o líder volta a volta, de todos os pilotos, até {@code until}. */
+	@GetMapping("/{sessionKey}/gaps")
+	List<SessionCatalog.GapPoint> gaps(@PathVariable int sessionKey, @RequestParam(required = false) Instant until) {
+		requireSession(sessionKey);
+		return catalog.gaps(sessionKey, orEnd(until));
+	}
+
+	/** Setores da última volta de cada piloto e os melhores até {@code until}. */
+	@GetMapping("/{sessionKey}/sectors")
+	List<SessionCatalog.SectorTimes> sectors(@PathVariable int sessionKey,
+			@RequestParam(required = false) Instant until) {
+		requireSession(sessionKey);
+		return catalog.sectors(sessionKey, orEnd(until));
+	}
+
+	/** Perda estimada de uma parada, das paradas concluídas até {@code until}. */
+	@GetMapping("/{sessionKey}/pit-loss")
+	SessionCatalog.PitLossEstimate pitLoss(@PathVariable int sessionKey,
+			@RequestParam(required = false) Instant until) {
+		requireSession(sessionKey);
+		return catalog.pitLoss(sessionKey, orEnd(until));
+	}
+
+	private void requireSession(int sessionKey) {
+		if (!catalog.exists(sessionKey)) {
+			throw new ResourceNotFoundException("Sessão " + sessionKey + " não encontrada");
+		}
+	}
+
 	private static Instant orEnd(Instant until) {
 		return until == null ? END_OF_TIME : until;
 	}
