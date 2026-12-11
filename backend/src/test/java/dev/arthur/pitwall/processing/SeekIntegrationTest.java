@@ -27,6 +27,7 @@ import dev.arthur.pitwall.replay.ReplayRoom;
 import dev.arthur.pitwall.replay.VirtualClock;
 import dev.arthur.pitwall.shared.RaceHistory;
 import dev.arthur.pitwall.shared.RedisKeys;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -174,7 +175,7 @@ class SeekIntegrationTest {
 	}
 
 	private RoomProcessor processor(UUID room) {
-		return new RoomProcessor(room, SESSION_KEY, redis, store, json, properties, null, history);
+		return new RoomProcessor(room, SESSION_KEY, redis, store, json, properties, null, history, new SimpleMeterRegistry());
 	}
 
 	@SuppressWarnings("unchecked")

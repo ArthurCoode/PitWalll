@@ -100,6 +100,26 @@ class RoomProcessorIntegrationTest {
 		assertThat(updates(room)).extracting(u -> u.get("seq")).containsExactly(1, 2);
 	}
 
+	@Test
+	void consumerLagCountsUndeliveredAndUnacknowledgedEvents() {
+		UUID room = UUID.randomUUID();
+		assertThat(ProcessingManager.lag(redis, room)).as("sem stream").isZero();
+		RoomProcessor processor = newProcessor(room);
+		processor.createGroup();
+		publish(room, position(1, 1), position(16, 2), position(44, 3));
+		assertThat(ProcessingManager.lag(redis, room)).as("não entregues").isEqualTo(3);
+
+		// Lidos sem ACK (consumidor caiu no meio): continuam contando, como pendentes.
+		redis.opsForStream()
+			.read(Consumer.from(RedisKeys.PROCESSORS_GROUP, RoomProcessor.CONSUMER), StreamReadOptions.empty().count(2),
+					StreamOffset.create(RedisKeys.events(room), ReadOffset.lastConsumed()));
+		assertThat(ProcessingManager.lag(redis, room)).as("1 não entregue + 2 pendentes").isEqualTo(3);
+
+		processor.recover();
+		processor.processNext(ReadOffset.lastConsumed());
+		assertThat(ProcessingManager.lag(redis, room)).as("tudo confirmado").isZero();
+	}
+
 	private RoomProcessor newProcessor(UUID room) {
 		return new RoomProcessor(room, redis, store, json, properties);
 	}
