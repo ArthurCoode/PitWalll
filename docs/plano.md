@@ -258,6 +258,8 @@ Recomendação: começar pelo reprocessamento e evoluir para snapshots numa fase
 | Volta 50 | 18.691 | 618 ms a frio · 275 ms a quente |
 | Volta 71 (fim) | 26.198 | 441 ms |
 
+No GP do México 2025 (outra corrida, 71 voltas): volta 50 em 490 ms a frio e 356 ms a quente, volta 71 em 559 ms. Duas abas com corridas diferentes (Interlagos e México) rodam ao mesmo tempo, cada uma com seu relógio, e o pulo numa não afeta a outra.
+
 Com isso, **snapshots a cada N voltas não foram necessários**: o pior caso de uma corrida inteira fica abaixo de meio segundo com a JVM aquecida. Eles voltam a fazer sentido com `car_data` no histórico ou com corridas bem mais longas (seção 15).
 
 **Virtual threads (Java 25):** cada sala de replay pode rodar numa *virtual thread*, o que torna barato ter muitas salas simultâneas. Até o Java 23, uma virtual thread dentro de um bloco `synchronized` ficava presa à thread de plataforma (*pinning*); o Java 24 corrigiu isso, mais um motivo para usar a LTS atual.
