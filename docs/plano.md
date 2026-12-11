@@ -499,7 +499,7 @@ Nota: `DRIVER_UPDATE` envia **só os campos que mudaram** (delta). Isso reduz ba
   - em 1x, todo carro em movimento fica a no máximo 1,1 m do traçado e anda no máximo cerca de 1 m por quadro, sem travadas;
   - em 10x, 95% das posições ficam a menos de 1 m do traçado (máximo 3 m; o carro no pit lane sai do traçado, como deveria);
   - ritmo de mais de 120 quadros por segundo.
-- **Foco:** clicar num carro ou numa linha da tabela destaca o piloto nos dois lugares. Por enquanto só no navegador; o comando `FOCUS` no servidor fica para a telemetria do piloto em foco.
+- **Foco:** clicar num carro ou numa linha da tabela destaca o piloto nos dois lugares. O foco fica só no navegador: a telemetria do piloto é buscada por REST (seção 6.5), sem comando `FOCUS` no servidor.
 
 **Biblioteca de gráficos:** Recharts ou visx para o gráfico de tempos de volta. O mapa fica em SVG puro, sem biblioteca, porque é simples e mostra domínio.
  
@@ -509,6 +509,23 @@ Nota: `DRIVER_UPDATE` envia **só os campos que mudaram** (delta). Isso reduz ba
 - Tema escuro, inspirado em telas de engenharia: fundo quase preto, tipografia monoespaçada para números (ex.: JetBrains Mono) e uma cor de destaque.
 - Cores dos pneus no padrão visual de corrida: macio vermelho, médio amarelo, duro branco, intermediário verde, chuva azul.
 - **Sem logos oficiais** de categoria ou equipes. As cores das equipes vêm da API como dado e podem ser usadas.
+
+### 6.5 Telemetria e análise do piloto (como foi implementado)
+
+A sala virou uma tela de engenharia: classificação, mapa e feed no topo; abaixo, a análise do piloto e a estratégia de pneus de todo o grid. Tudo em português, inclusive as mensagens da direção de prova.
+
+- **Endpoints novos (só leitura, cortados pelo tempo virtual da sala com `?until=`):**
+  - `GET /api/sessions/{key}/telemetry?driver=&lap=&until=`: canais do carro (`car_data`), posições e parciais de uma volta. Uma volta que ainda não terminou no relógio da sala responde 404.
+  - `GET /api/sessions/{key}/strategy?until=`: stints de todos os pilotos, cada um cortado na última volta completada. A troca de pneu só aparece depois de acontecer.
+- **Telemetria sob demanda, por REST, e não pelo WebSocket:** uma volta completa não muda, então é buscada uma vez e fica em cache no navegador. O comando `FOCUS` no servidor deixou de ser necessário.
+- **Cálculos no frontend (`lib/telemetry.ts`, com testes):**
+  - distância integrada da velocidade (a OpenF1 não manda distância), com pontos sintéticos no início e no fim para o tempo final bater com o oficial;
+  - delta entre duas voltas alinhado pela fração percorrida (a distância integrada varia alguns metros entre voltas);
+  - 24 minissetores pintados na pista com a cor de quem foi mais rápido;
+  - leituras da volta: velocidade máxima e mínima, parcela do tempo com acelerador a fundo, freando e com DRS aberto, trocas de marcha e "tirada de pé antes da frenagem" (estimativa).
+- **Padrões da análise:** sem escolha, mostra o líder; compara com o carro da frente (ou o 2º colocado) na mesma volta; acompanha a última volta completada até o usuário escolher outra.
+- **Limites, ditos na tela:** cerca de 4 amostras por segundo e freio só ligado ou desligado. Temperaturas, pressões, combustível e bateria são dados privados das equipes e não aparecem; nada disso é inventado.
+- **Direção de prova em português (`lib/race-control.ts`, com testes):** padrões levantados das mensagens reais das corridas importadas; o que não casar aparece no original.
 
 ---
 
@@ -811,7 +828,6 @@ Este documento de projeto fica em `docs/plano.md`, e as decisões viram ADRs em 
 - **Modo ao vivo** com a assinatura da OpenF1: implementar `LiveSource` usando a mesma interface do replay.
 - **Kafka** no lugar do Redis Streams, para comparar e documentar a migração.
 - **Separar em serviços** (importador, processamento, gateway) com deploy independente.
-- **Comparação de pilotos**: sobrepor a telemetria (`car_data`) de duas voltas — velocidade, freio, acelerador — no mesmo gráfico.
 - **Simulador de estratégia**: Monte Carlo sobre o modelo de degradação ("e se ele tivesse parado na volta 20?").
 - **Snapshots do estado a cada N voltas** para o SEEK: carregar o mais próximo antes do destino e reprocessar só a diferença (event sourcing). Hoje o reprocessamento completo fica abaixo de 0,5 s (seção 4.2); passa a valer a pena com `car_data` no histórico.
 - **Testes de carga** com k6: quantas conexões WebSocket simultâneas o sistema aguenta? O resultado vai no README.
