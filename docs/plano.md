@@ -525,6 +525,11 @@ A sala virou uma tela de engenharia: classificação, mapa e feed no topo; abaix
   - leituras da volta: velocidade máxima e mínima, parcela do tempo com acelerador a fundo, freando e com DRS aberto, trocas de marcha e "tirada de pé antes da frenagem" (estimativa).
 - **Padrões da análise:** sem escolha, mostra o líder; compara com o carro da frente (ou o 2º colocado) na mesma volta; acompanha a última volta completada até o usuário escolher outra.
 - **Limites, ditos na tela:** cerca de 4 amostras por segundo e freio só ligado ou desligado. Temperaturas, pressões, combustível e bateria são dados privados das equipes e não aparecem; nada disso é inventado.
+- **Ferramentas de estratégia do muro de boxes:**
+  - **"Se parar nesta volta":** gap atual + perda estimada da parada, comparado com o gap dos outros carros na volta do líder (`lib/strategy.ts`, com testes). Aparece como coluna na classificação e como frase na análise do piloto. Projeção de bandeira verde; com a pista neutralizada, a tela avisa que a parada custa menos.
+  - **Perda no pit** (`GET /api/sessions/{key}/pit-loss`, regra em `domain.PitLoss`): para cada parada, volta de entrada + volta de saída − 2 × a mediana das voltas limpas do piloto por perto; o resultado é a mediana entre as paradas. Ficam fora reparos (mais de 6 s parado) e resultados implausíveis. Deu 21,3 s em Interlagos e 21,4 s no México.
+  - **Evolução dos gaps** (`GET /api/sessions/{key}/gaps`): distância para o líder ao fim de cada volta, calculada só da tabela de voltas (a volta N termina quando a N+1 começa). Paradas marcadas com círculo vazado, segundo piloto de cada equipe em linha tracejada, sigla na ponta.
+  - **Setores coloridos** (`GET /api/sessions/{key}/sectors`): os três setores da última volta de cada piloto, em roxo (melhor da corrida), verde (melhor pessoal) ou amarelo.
 - **Direção de prova em português (`lib/race-control.ts`, com testes):** padrões levantados das mensagens reais das corridas importadas; o que não casar aparece no original.
 
 ---
