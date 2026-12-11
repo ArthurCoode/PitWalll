@@ -618,6 +618,19 @@ CREATE TABLE stints (
 - A página `/engenharia` do frontend consome um endpoint resumido dessas métricas.
 - Opcional: Prometheus + Grafana no docker-compose de desenvolvimento.
 
+**Como foi implementado:**
+
+- **Métricas** (nomes em `shared.PitwallMetrics`):
+  - `pitwall.events.published` com a tag `type`, contada depois do pipeline de XADD;
+  - `pitwall.events.processed`, e `pitwall.processing.duration` (timer por lote: aplicar + MULTI/EXEC, com p50/p95);
+  - `pitwall.ws.connections` e `pitwall.rooms.active` são gauges lidos na hora do scrape.
+- **Atraso do consumidor:** para cada sala, `lag` + pendentes do `XINFO GROUPS`. O `lag` (Redis 7+) conta as entradas ainda não entregues ao grupo; os pendentes, as entregues sem ACK. É calculado só quando alguém lê a métrica, nunca no caminho do processamento.
+- **`GET /api/engineering`:** resumo lido do próprio `MeterRegistry`, com contadores acumulados, atraso, conexões, salas, p95, heap e uptime. A página calcula as taxas pela diferença entre leituras de 1 s. O servidor não guarda estado por visitante, e um contador que diminui (backend reiniciou) vira taxa 0, não negativa.
+- **Logs:** no perfil `prod`, saem estruturados em JSON (formato ECS nativo do Spring Boot), um objeto por linha, com o MDC (`roomId`, `sessionKey`, `importJobId`) em cada linha. Localmente continuam em texto. As threads do replay, do processador e do gateway colocam o `roomId` no MDC.
+- **Taxas:** o número em destaque é a média dos últimos 5 s. A taxa de 1 s oscila (~700 a ~850 eventos/s a 10x) porque o replay publica em ticks de 100 ms e o processador consome em lotes de até 500, e cada janela de 1 s corta esses ciclos num ponto diferente. Os totais batem: publicados = processados + atraso.
+- **Página `/engenharia`:** seis cartões com o valor atual e um minigráfico do último minuto (eventos publicados/s, processados/s, atraso, conexões, salas, p95 do lote), mais os eventos por tipo e um resumo do sistema.
+- **Nos testes:** o Spring Boot desliga a exportação de métricas por padrão; o teste do `/actuator/prometheus` usa `@AutoConfigureMetrics`.
+
 ---
 
 ## 10. Estrutura do repositório
