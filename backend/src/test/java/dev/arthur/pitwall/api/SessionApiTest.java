@@ -60,6 +60,19 @@ class SessionApiTest {
 		assertThat(drivers).extracting(d -> d.get("driverNumber")).containsExactly(1, 4, 16);
 		assertThat(drivers.getFirst()).containsKeys("acronym", "teamColour");
 
+		List<Map<String, Object>> laps = http().get()
+			.uri("/api/sessions/{key}/laps?driver=4", SESSION)
+			.retrieve()
+			.body(new ParameterizedTypeReference<>() {
+			});
+		assertThat(laps).isNotEmpty().allSatisfy(l -> assertThat(l).containsKeys("lapNumber", "seconds", "compound"));
+		List<Map<String, Object>> early = http().get()
+			.uri("/api/sessions/{key}/laps?driver=4&until={until}", SESSION, laps.get(1).get("completedAt"))
+			.retrieve()
+			.body(new ParameterizedTypeReference<>() {
+			});
+		assertThat(early).hasSize(2);
+
 		Map<String, Object> track = http().get().uri("/api/sessions/{key}/track", SESSION).retrieve().body(Map.class);
 		assertThat(track).containsKeys("driverNumber", "lapNumber");
 		assertThat((List<?>) track.get("points")).isNotEmpty();

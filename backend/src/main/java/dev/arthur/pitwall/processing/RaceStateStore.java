@@ -124,6 +124,7 @@ public class RaceStateStore {
 		snapshot.put("virtualTime", meta.get("virtualTime"));
 		snapshot.put("race", race);
 		snapshot.put("drivers", drivers);
+		snapshot.put("feed", meta.getOrDefault("feed", List.of()));
 		return Optional.of(snapshot);
 	}
 

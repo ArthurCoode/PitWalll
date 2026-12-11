@@ -59,12 +59,18 @@ final class RoomProcessor {
 
 	RoomProcessor(UUID roomId, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
 			ProcessingProperties properties) {
+		this(roomId, redis, store, json, properties, null);
+	}
+
+	RoomProcessor(UUID roomId, StringRedisTemplate redis, RaceStateStore store, JsonMapper json,
+			ProcessingProperties properties, Integer raceDistance) {
 		this.roomId = roomId;
 		this.redis = redis;
 		this.store = store;
 		this.json = json;
 		this.properties = properties;
 		this.state = new RaceState(properties.paceWindow(), properties.fuelEffectPerLap());
+		this.state.raceDistance(raceDistance);
 		this.eventsKey = RedisKeys.events(roomId);
 	}
 
@@ -172,11 +178,16 @@ final class RoomProcessor {
 		}
 	}
 
+	@SuppressWarnings("unchecked")
 	private void restoreMeta() {
-		store.readMeta(roomId).ifPresent(meta -> state.restore(
-				((Number) meta.getOrDefault("seq", 0)).longValue(),
-				meta.get("lastEventId") == null ? null : StreamId.parse((String) meta.get("lastEventId")),
-				((Number) meta.getOrDefault("epoch", 0)).longValue()));
+		store.readMeta(roomId).ifPresent(meta -> {
+			state.restore(((Number) meta.getOrDefault("seq", 0)).longValue(),
+					meta.get("lastEventId") == null ? null : StreamId.parse((String) meta.get("lastEventId")),
+					((Number) meta.getOrDefault("epoch", 0)).longValue());
+			if (meta.get("feed") instanceof List<?> saved) {
+				state.restoreFeed(saved.stream().map(m -> (Map<String, Object>) m).toList());
+			}
+		});
 	}
 
 	@SuppressWarnings("unchecked")

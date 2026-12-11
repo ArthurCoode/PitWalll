@@ -1,12 +1,17 @@
 package dev.arthur.pitwall.domain;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.OptionalDouble;
 
 /**
  * Degradação do pneu: quantos segundos por volta o piloto perde conforme o pneu envelhece.
  *
- * <p>É a inclinação da reta de mínimos quadrados de "tempo de volta" × "idade do pneu", dentro do stint.
+ * <p>É a inclinação da reta de "tempo de volta" × "idade do pneu", dentro do stint, estimada pelo
+ * método de <b>Theil–Sen</b>: a mediana das inclinações entre todos os pares de voltas. Com mínimos
+ * quadrados, uma única volta atípica (tráfego, carro danificado, erro) arrasta a reta inteira; com a
+ * mediana, ela precisa ser quase um terço das voltas para mudar o resultado.
  *
  * <p><b>Correção de combustível:</b> o carro fica mais leve a cada volta e ganha tempo por isso. Sem
  * corrigir, esse ganho esconde parte do desgaste e a degradação sai subestimada. O tempo observado é
@@ -33,26 +38,22 @@ public final class TyreDegradation {
 		if (laps.size() < MIN_LAPS) {
 			return OptionalDouble.empty();
 		}
-		int n = laps.size();
-		double sumX = 0;
-		double sumY = 0;
-		for (StintLap lap : laps) {
-			sumX += lap.tyreAge();
-			sumY += corrected(lap);
+		List<Double> slopes = new ArrayList<>();
+		for (int i = 0; i < laps.size(); i++) {
+			for (int j = i + 1; j < laps.size(); j++) {
+				StintLap a = laps.get(i);
+				StintLap b = laps.get(j);
+				if (a.tyreAge() != b.tyreAge()) {
+					slopes.add((corrected(b) - corrected(a)) / (b.tyreAge() - a.tyreAge()));
+				}
+			}
 		}
-		double meanX = sumX / n;
-		double meanY = sumY / n;
-		double covariance = 0;
-		double varianceX = 0;
-		for (StintLap lap : laps) {
-			double dx = lap.tyreAge() - meanX;
-			covariance += dx * (corrected(lap) - meanY);
-			varianceX += dx * dx;
-		}
-		if (varianceX == 0) {
+		if (slopes.isEmpty()) {
 			return OptionalDouble.empty();
 		}
-		return OptionalDouble.of(covariance / varianceX);
+		Collections.sort(slopes);
+		int n = slopes.size();
+		return OptionalDouble.of(n % 2 == 1 ? slopes.get(n / 2) : (slopes.get(n / 2 - 1) + slopes.get(n / 2)) / 2);
 	}
 
 	private double corrected(StintLap lap) {

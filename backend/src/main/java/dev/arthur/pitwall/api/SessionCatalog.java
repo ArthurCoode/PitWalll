@@ -25,6 +25,10 @@ class SessionCatalog {
 	record Track(int sessionKey, int driverNumber, int lapNumber, List<TrackPoint> points) {
 	}
 
+	record LapInfo(int lapNumber, Instant completedAt, double seconds, boolean pitOutLap, Integer stint,
+			String compound) {
+	}
+
 	private final JdbcClient jdbc;
 
 	SessionCatalog(JdbcClient jdbc) {
@@ -87,6 +91,32 @@ class SessionCatalog {
 		}
 		return Optional.of(new Track(sessionKey, rows.getFirst().driverNumber(), rows.getFirst().lapNumber(),
 				rows.stream().map(r -> new TrackPoint(r.x(), r.y())).toList()));
+	}
+
+	/**
+	 * Voltas completadas de um piloto até {@code until} (tempo virtual da sala), com o stint de cada
+	 * uma. O corte no servidor evita entregar o resto da corrida antes da hora.
+	 */
+	List<LapInfo> laps(int sessionKey, int driverNumber, Instant until) {
+		return jdbc.sql("""
+				SELECT l.lap_number, l.completed_at, l.lap_duration, coalesce(l.is_pit_out_lap, false) AS pit_out,
+				       s.stint_number, s.compound
+				  FROM (SELECT *, date_start + make_interval(secs => lap_duration::float8) AS completed_at
+				          FROM laps
+				         WHERE session_key = :sk AND driver_number = :n AND lap_duration IS NOT NULL
+				           AND date_start IS NOT NULL) l
+				  LEFT JOIN stints s ON s.session_key = l.session_key AND s.driver_number = l.driver_number
+				                    AND l.lap_number BETWEEN s.lap_start AND coalesce(s.lap_end, l.lap_number)
+				 WHERE l.completed_at <= :until
+				 ORDER BY l.lap_number
+				""")
+			.param("sk", sessionKey)
+			.param("n", driverNumber)
+			.param("until", until.atOffset(java.time.ZoneOffset.UTC))
+			.query((rs, i) -> new LapInfo(rs.getInt("lap_number"),
+					rs.getObject("completed_at", java.time.OffsetDateTime.class).toInstant(), rs.getDouble("lap_duration"),
+					rs.getBoolean("pit_out"), rs.getObject("stint_number", Integer.class), rs.getString("compound")))
+			.list();
 	}
 
 	List<DriverInfo> drivers(int sessionKey) {

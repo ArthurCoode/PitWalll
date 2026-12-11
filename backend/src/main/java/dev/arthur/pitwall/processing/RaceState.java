@@ -1,5 +1,13 @@
 package dev.arthur.pitwall.processing;
 
+import dev.arthur.pitwall.domain.UndercutRule;
+import dev.arthur.pitwall.domain.Retirement;
+import dev.arthur.pitwall.domain.PitWindow;
+import java.util.Set;
+import java.util.Locale;
+import java.util.HashSet;
+import java.util.Deque;
+import java.util.ArrayDeque;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -58,9 +66,33 @@ final class RaceState {
 
 	private boolean metricsDirty;
 
+	/* insights */
+	/** Mensagens recentes de direção de prova e insights, para quem entra no meio do replay. */
+	static final int FEED_SIZE = 40;
+
+	private final Deque<Map<String, Object>> feed = new ArrayDeque<>();
+
+	/** Chaves dos insights já emitidos: cada alerta sai uma vez (por par e stint, por exemplo). */
+	private final Set<String> raisedInsights = new HashSet<>();
+
+	private final List<Double> pitLaneTimes = new ArrayList<>();
+
+	/**
+	 * Voltas que já tinham acontecido quando a sala viu a primeira volta completada. Elas não contam
+	 * contra ninguém na detecção de abandono: quem entra no meio da corrida não viu essas voltas.
+	 */
+	private Integer lapsBeforeObservation;
+
+	/** Voltas previstas da corrida (nulo se desconhecido). */
+	private Integer raceDistance;
+
 	RaceState(int paceWindow, double fuelEffectPerLap) {
 		this.paceWindow = paceWindow;
 		this.degradationModel = new TyreDegradation(fuelEffectPerLap);
+	}
+
+	void raceDistance(Integer laps) {
+		raceDistance = laps;
 	}
 
 	/** Continua a numeração de um estado já gravado (por exemplo, depois de reiniciar o consumidor). */
@@ -107,6 +139,9 @@ final class RaceState {
 				Double seconds = event.decimal("lapDuration");
 				Integer lap = event.integer("lapNumber");
 				if (seconds != null && seconds > 0 && lap != null) {
+					if (lapsBeforeObservation == null) {
+						lapsBeforeObservation = lap - 1;
+					}
 					driver(event).lapCompleted(lap, seconds, event.ts(), event.flag("isPitOutLap"));
 					metricsDirty = true;
 				}
@@ -118,6 +153,10 @@ final class RaceState {
 			}
 			case "PIT_STOP" -> {
 				driver(event).pitStop(event.integer("lapNumber"));
+				Double pitLane = event.decimal("pitDuration");
+				if (pitLane != null) {
+					pitLaneTimes.add(pitLane);
+				}
 				metricsDirty = true;
 			}
 			case "RACE_CONTROL" -> raceControl(event);
@@ -207,7 +246,14 @@ final class RaceState {
 		meta.put("virtualTime", virtualTime == null ? null : virtualTime.toString());
 		meta.put("trackStatus", trackStatus.name());
 		meta.put("weather", weather);
+		meta.put("feed", new ArrayList<>(feed));
 		return meta;
+	}
+
+	/** Recupera o feed gravado (o consumidor reiniciou). */
+	void restoreFeed(List<Map<String, Object>> saved) {
+		feed.clear();
+		saved.forEach(this::addToFeed);
 	}
 
 	private void raceControl(IncomingEvent event) {
@@ -254,7 +300,9 @@ final class RaceState {
 		rc.put("driverNumber", event.driverNumber());
 		rc.put("lapNumber", event.integer("lapNumber"));
 		rc.put("message", message);
-		pendingMessages.add(message("RACE_CONTROL", rc));
+		Map<String, Object> rcMessage = message("RACE_CONTROL", rc);
+		pendingMessages.add(rcMessage);
+		addToFeed(rcMessage);
 		if (trackStatus != before) {
 			pendingMessages.add(message("TRACK_STATUS", Map.of("status", trackStatus.name())));
 			metricsDirty = true;
@@ -262,12 +310,27 @@ final class RaceState {
 	}
 
 	private void recomputeMetrics() {
+		double pitLoss = PitWindow.pitLoss(pitLaneTimes);
+		int leaderLaps = drivers.values().stream().mapToInt(DriverTracker::lapsCompleted).max().orElse(0);
 		for (DriverTracker driver : drivers.values()) {
-			driver.recomputeOwnMetrics(neutralizations, paceWindow, degradationModel);
+			driver.recomputeOwnMetrics(neutralizations, paceWindow, degradationModel, pitLoss);
+			boolean retired = trackStatus != TrackStatus.CHEQUERED
+					&& Retirement.retired(leaderLaps,
+							Math.max(driver.lapsCompleted(), lapsBeforeObservation == null ? 0 : lapsBeforeObservation),
+							driver.lapsDown());
+			if (retired && !driver.retired() && raisedInsights.add("RETIREMENT:" + driver.number())) {
+				insight("RETIREMENT", driver.number(), null,
+						Map.of("lapsCompleted", driver.lapsCompleted()),
+						"Carro " + driver.number() + " parou: sem completar voltas desde a volta " + driver.lapsCompleted());
+			}
+			// Na bandeirada todos param de completar voltas; quem já abandonou continua marcado.
+			if (trackStatus != TrackStatus.CHEQUERED) {
+				driver.retired(retired);
+			}
 		}
 		List<DriverTracker> byPosition = drivers.values()
 			.stream()
-			.filter(d -> d.position() != null)
+			.filter(d -> d.position() != null && !d.retired())
 			.sorted(Comparator.comparing(DriverTracker::position))
 			.toList();
 		DriverTracker ahead = null;
@@ -275,6 +338,69 @@ final class RaceState {
 			driver.recomputeRelative(ahead);
 			ahead = driver;
 		}
+		if (trackStatus == TrackStatus.GREEN) {
+			strategyInsights(byPosition, pitLoss);
+		}
+	}
+
+	/** Alertas de estratégia: só com bandeira verde (sob SC/VSC o jogo de pit é outro). */
+	private void strategyInsights(List<DriverTracker> byPosition, double pitLoss) {
+		List<UndercutRule.Car> cars = byPosition.stream()
+			.map(d -> new UndercutRule.Car(d.number(), d.intervalAhead(), d.lapsDown(), d.tyreAge(), d.degradation(),
+					d.pitWindow().isPresent() && d.pitWindow().getAsInt() == 0, d.lap(), d.retired()))
+			.toList();
+		for (UndercutRule.Threat threat : UndercutRule.threats(cars, raceDistance)) {
+			DriverTracker attacker = drivers.get(threat.attacker());
+			String key = "UNDERCUT:" + threat.attacker() + ":" + threat.target() + ":" + attacker.stint();
+			if (raisedInsights.add(key)) {
+				Map<String, Object> data = new LinkedHashMap<>();
+				data.put("lap", attacker.lap());
+				data.put("interval", round3(threat.interval()));
+				data.put("tyreAge", threat.attackerTyreAge());
+				data.put("degradation", round3(threat.attackerDegradation()));
+				data.put("targetDegradation", round3(threat.targetDegradation()));
+				insight("UNDERCUT_THREAT", threat.attacker(), threat.target(), data,
+						"Carro " + threat.attacker() + " a " + String.format(Locale.ROOT, "%.1f", threat.interval())
+								+ " s do " + threat.target() + ", pneu com " + threat.attackerTyreAge()
+								+ " voltas e degradando mais: ameaça de undercut");
+			}
+		}
+		for (DriverTracker driver : byPosition) {
+			if (driver.pitWindow().isPresent() && driver.pitWindow().getAsInt() == 0
+					&& raisedInsights.add("PIT_WINDOW:" + driver.number() + ":" + driver.stint())) {
+				Map<String, Object> data = new LinkedHashMap<>();
+				data.put("lap", driver.lap());
+				data.put("tyreAge", driver.tyreAge());
+				data.put("degradation", round3(driver.degradation().orElse(0)));
+				data.put("pitLoss", round3(pitLoss));
+				insight("PIT_WINDOW_OPEN", driver.number(), null, data, "Janela de pit aberta para o carro "
+						+ driver.number() + ": o desgaste acumulado já passa do custo de uma parada");
+			}
+		}
+	}
+
+	private void insight(String type, int driverNumber, Integer target, Map<String, Object> data, String text) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("type", type);
+		body.put("driverNumber", driverNumber);
+		body.put("target", target);
+		body.putAll(data);
+		body.put("text", text);
+		Map<String, Object> insight = message("INSIGHT", body);
+		pendingMessages.add(insight);
+		addToFeed(insight);
+	}
+
+	/** O mapa é o mesmo publicado, então recebe o seq na hora da numeração. */
+	private void addToFeed(Map<String, Object> message) {
+		feed.addLast(message);
+		while (feed.size() > FEED_SIZE) {
+			feed.removeFirst();
+		}
+	}
+
+	private static double round3(double value) {
+		return Math.round(value * 1000) / 1000.0;
 	}
 
 	private DriverTracker driver(IncomingEvent event) {

@@ -31,6 +31,16 @@ class TyreDegradationTest {
 	}
 
 	@Test
+	void oneSlowLapDoesNotDragTheSlope() {
+		List<TyreDegradation.StintLap> laps = new ArrayList<>(stint());
+		TyreDegradation.StintLap last = laps.removeLast();
+		// Tráfego na última volta: 3 s mais lenta. Com mínimos quadrados a inclinação mais que dobraria.
+		laps.add(new TyreDegradation.StintLap(last.lapNumber(), last.tyreAge(), last.seconds() + 3.0));
+
+		assertThat(new TyreDegradation(0.04).slope(laps).getAsDouble()).isCloseTo(0.08, within(1e-9));
+	}
+
+	@Test
 	void needsAMinimumNumberOfLaps() {
 		assertThat(new TyreDegradation(0.04).slope(stint().subList(0, 3))).isEmpty();
 	}

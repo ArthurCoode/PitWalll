@@ -7,12 +7,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.Set;
 
 import dev.arthur.pitwall.domain.CompletedLap;
 import dev.arthur.pitwall.domain.LapFilter;
 import dev.arthur.pitwall.domain.NeutralizationTimeline;
 import dev.arthur.pitwall.domain.Pace;
+import dev.arthur.pitwall.domain.PitWindow;
 import dev.arthur.pitwall.domain.TyreDegradation;
 
 /**
@@ -55,6 +57,10 @@ final class DriverTracker {
 	private OptionalDouble degradation = OptionalDouble.empty();
 
 	private OptionalDouble lapsToCatch = OptionalDouble.empty();
+
+	private OptionalInt pitWindow = OptionalInt.empty();
+
+	private boolean retired;
 
 	DriverTracker(int number) {
 		this.number = number;
@@ -101,11 +107,13 @@ final class DriverTracker {
 		}
 	}
 
-	void recomputeOwnMetrics(NeutralizationTimeline neutralizations, int paceWindow, TyreDegradation model) {
+	void recomputeOwnMetrics(NeutralizationTimeline neutralizations, int paceWindow, TyreDegradation model,
+			double pitLoss) {
 		List<CompletedLap> clean = LapFilter.representative(laps, pitInLaps, neutralizations);
 		pace = Pace.recent(clean, paceWindow);
 		if (stintLapStart == null || tyreAgeAtStart == null) {
 			degradation = OptionalDouble.empty();
+			pitWindow = OptionalInt.empty();
 			return;
 		}
 		degradation = model.slope(clean.stream()
@@ -113,6 +121,44 @@ final class DriverTracker {
 			.map(lap -> new TyreDegradation.StintLap(lap.lapNumber(),
 					tyreAgeAtStart + lap.lapNumber() - stintLapStart, lap.seconds()))
 			.toList());
+		pitWindow = PitWindow.lapsUntilOpen(degradation, tyreAge(), pitLoss);
+	}
+
+	void retired(boolean value) {
+		retired = value;
+	}
+
+	boolean retired() {
+		return retired;
+	}
+
+	/** Última volta completada (0 se nenhuma). Usa o número, porque a volta 1 às vezes vem sem tempo. */
+	int lapsCompleted() {
+		return laps.isEmpty() ? 0 : laps.getLast().lapNumber();
+	}
+
+	Integer lapsDown() {
+		return lapsDown;
+	}
+
+	Double intervalAhead() {
+		return interval;
+	}
+
+	OptionalDouble degradation() {
+		return degradation;
+	}
+
+	OptionalInt pitWindow() {
+		return pitWindow;
+	}
+
+	Integer stint() {
+		return stintNumber;
+	}
+
+	Integer lap() {
+		return currentLap();
 	}
 
 	void recomputeRelative(DriverTracker ahead) {
@@ -133,7 +179,7 @@ final class DriverTracker {
 		return laps.isEmpty() ? null : laps.getLast().lapNumber() + 1;
 	}
 
-	private Integer tyreAge() {
+	Integer tyreAge() {
 		Integer lap = currentLap();
 		if (tyreAgeAtStart == null || stintLapStart == null || lap == null) {
 			return tyreAgeAtStart;
@@ -161,6 +207,8 @@ final class DriverTracker {
 		view.put("pace", round(pace));
 		view.put("paceDelta", round(paceDelta));
 		view.put("degradation", round(degradation));
+		view.put("pitWindow", pitWindow.isPresent() ? pitWindow.getAsInt() : null);
+		view.put("retired", retired);
 		view.put("lapsToCatch", lapsToCatch.isPresent() ? Math.round(lapsToCatch.getAsDouble() * 10) / 10.0 : null);
 		return view;
 	}

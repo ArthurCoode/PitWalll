@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 import dev.arthur.pitwall.shared.RoomLifecycle;
@@ -36,7 +37,11 @@ class ProcessingManager {
 
 	private final ProcessingProperties properties;
 
-	ProcessingManager(StringRedisTemplate redis, RaceStateStore store, JsonMapper json, ProcessingProperties properties) {
+	private final JdbcClient jdbc;
+
+	ProcessingManager(StringRedisTemplate redis, RaceStateStore store, JsonMapper json, ProcessingProperties properties,
+			JdbcClient jdbc) {
+		this.jdbc = jdbc;
 		this.redis = redis;
 		this.store = store;
 		this.json = json;
@@ -45,12 +50,25 @@ class ProcessingManager {
 
 	@EventListener
 	void onRoomOpened(RoomLifecycle.RoomOpened event) {
-		RoomProcessor processor = new RoomProcessor(event.roomId(), redis, store, json, properties);
+		RoomProcessor processor = new RoomProcessor(event.roomId(), redis, store, json, properties,
+				raceDistance(event.sessionKey()));
 		Thread thread = Thread.ofVirtual()
 			.name("processor-" + event.roomId())
 			.start(() -> processor.run(Sleeper.SYSTEM));
 		processors.put(event.roomId(), thread);
 		log.info("Processador iniciado para a sala {}", event.roomId());
+	}
+
+	/**
+	 * Distância da corrida em voltas, que na vida real é conhecida antes da largada. Aqui vem do total
+	 * importado (em corrida encurtada por bandeira vermelha, é a distância efetiva).
+	 */
+	private Integer raceDistance(int sessionKey) {
+		return jdbc.sql("SELECT max(lap_number) FROM laps WHERE session_key = ?")
+			.param(sessionKey)
+			.query(Integer.class)
+			.optional()
+			.orElse(null);
 	}
 
 	/** Para o consumidor antes de apagar as chaves, para ele não recriá-las com uma última escrita. */

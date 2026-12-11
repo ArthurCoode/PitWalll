@@ -120,6 +120,39 @@ class RaceStateTest {
 		assertThat(state.hasPendingPositions()).isFalse();
 	}
 
+	@Test
+	void carThatStopsCompletingLapsIsMarkedRetiredOnce() {
+		for (int lap = 2; lap <= 5; lap++) {
+			completeLap(1, lap, 72.0);
+			if (lap <= 2) {
+				completeLap(44, lap, 72.5);
+			}
+		}
+		List<Map<String, Object>> messages = state.drain().messages();
+
+		assertThat(messages).filteredOn(m -> "INSIGHT".equals(m.get("kind")))
+			.singleElement()
+			.satisfies(m -> assertThat(m).containsEntry("type", "RETIREMENT").containsEntry("driverNumber", 44));
+		assertThat(state.view(44)).containsEntry("retired", true);
+		assertThat(state.view(1)).containsEntry("retired", false);
+
+		completeLap(1, 6, 72.0);
+		assertThat(state.drain().messages()).noneMatch(m -> "INSIGHT".equals(m.get("kind")));
+	}
+
+	@Test
+	void raceControlAndInsightsGoToTheFeedInTheSnapshotMeta() {
+		state.apply(event("RACE_CONTROL", null, T0, Map.of("category", "Flag", "flag", "YELLOW", "message", "YELLOW IN TRACK SECTOR 4")));
+		state.drain();
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> feed = (List<Map<String, Object>>) state.meta().get("feed");
+		assertThat(feed).singleElement().satisfies(m -> {
+			assertThat(m).containsEntry("kind", "RACE_CONTROL").containsEntry("message", "YELLOW IN TRACK SECTOR 4");
+			assertThat(m.get("seq")).isNotNull();
+		});
+	}
+
 	private void completeLap(int driver, int lap, double seconds) {
 		Instant end = T0.plusSeconds(75L * lap);
 		state.apply(event("LAP_COMPLETED", driver, end,
