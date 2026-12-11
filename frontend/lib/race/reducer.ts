@@ -1,4 +1,7 @@
-import type { DriverState, ReplayStatus, ServerMessage, TrackStatus, Weather } from "./types";
+import type { DriverState, FeedItem, ReplayStatus, ServerMessage, TrackStatus, Weather } from "./types";
+
+/** Itens mantidos no feed (o servidor manda os últimos 40 no snapshot). */
+export const FEED_SIZE = 40;
 
 /** Mudança de posição recente, para a seta ▲▼ na tabela. */
 export interface Move {
@@ -17,6 +20,8 @@ export interface RaceState {
   weather: Weather | null;
   drivers: Record<number, DriverState>;
   moves: Record<number, Move>;
+  /** Direção de prova e insights, do mais antigo para o mais recente. */
+  feed: FeedItem[];
   replay: ReplayStatus | null;
   lastError: string | null;
 }
@@ -30,6 +35,7 @@ export const initialRaceState: RaceState = {
   weather: null,
   drivers: {},
   moves: {},
+  feed: [],
   replay: null,
   lastError: null,
 };
@@ -68,6 +74,7 @@ export function reduce(state: RaceState, message: ServerMessage, now: number): R
           weather: message.race.weather,
           drivers,
           moves: {},
+          feed: message.feed ?? [],
         },
         resync: false,
       };
@@ -118,8 +125,11 @@ export function reduce(state: RaceState, message: ServerMessage, now: number): R
       next.weather = message.weather;
       break;
     case "RACE_CONTROL":
+    case "INSIGHT":
+      next.feed = [...state.feed, message as FeedItem].slice(-FEED_SIZE);
+      break;
     case "POSITIONS":
-      // Feed da direção de prova e mapa chegam nas próximas etapas; o seq avança mesmo assim.
+      // As amostras vão para o buffer do mapa, fora do estado; aqui só o seq avança.
       break;
   }
   return { state: next, resync: false };
@@ -143,12 +153,13 @@ function emptyDriver(driverNumber: number): DriverState {
     paceDelta: null,
     degradation: null,
     lapsToCatch: null,
+    pitWindow: null,
+    retired: false,
   };
 }
 
-/** Pilotos ordenados por posição; quem não tem posição vai para o fim. */
+/** Pilotos ordenados por posição; quem abandonou e quem não tem posição vão para o fim. */
 export function standings(drivers: Record<number, DriverState>): DriverState[] {
-  return Object.values(drivers).sort(
-    (a, b) => (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER),
-  );
+  const rank = (d: DriverState) => (d.retired ? 1000 : 0) + (d.position ?? 999);
+  return Object.values(drivers).sort((a, b) => rank(a) - rank(b));
 }

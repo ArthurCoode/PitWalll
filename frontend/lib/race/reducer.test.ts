@@ -43,6 +43,8 @@ function driver(driverNumber: number) {
     paceDelta: null,
     degradation: null,
     lapsToCatch: null,
+    pitWindow: null,
+    retired: false,
   };
 }
 
@@ -102,6 +104,30 @@ describe("reduce", () => {
     const { state } = apply(initialRaceState, snapshot(1), update(2, 81, { position: 1 }), update(3, 4, { position: 2 }));
     expect(state.moves[81]).toEqual({ direction: 1, at: 1000 });
     expect(state.moves[4]).toEqual({ direction: -1, at: 1000 });
+    expect(standings(state.drivers).map((d) => d.driverNumber)).toEqual([81, 4]);
+  });
+
+  it("acumula direção de prova e insights no feed, a partir do feed do snapshot", () => {
+    const withFeed: ServerMessage = {
+      ...(snapshot(1) as Extract<ServerMessage, { kind: "SNAPSHOT" }>),
+      feed: [{ kind: "RACE_CONTROL", seq: 1, category: "Flag", flag: "GREEN", message: "GREEN LIGHT", lapNumber: 1, driverNumber: null }],
+    };
+    const insight: ServerMessage = {
+      v: 1,
+      epoch: 0,
+      seq: 2,
+      kind: "INSIGHT",
+      type: "RETIREMENT",
+      driverNumber: 44,
+      target: null,
+      text: "Carro 44 parou",
+    };
+    const { state } = apply(initialRaceState, withFeed, insight);
+    expect(state.feed.map((f) => f.kind)).toEqual(["RACE_CONTROL", "INSIGHT"]);
+  });
+
+  it("quem abandonou vai para o fim da classificação", () => {
+    const { state } = apply(initialRaceState, snapshot(1), update(2, 4, { retired: true }));
     expect(standings(state.drivers).map((d) => d.driverNumber)).toEqual([81, 4]);
   });
 

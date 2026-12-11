@@ -10,6 +10,8 @@ import { useRaceSocket } from "@/lib/race/use-race-socket";
 import { Leaderboard } from "./leaderboard";
 import { RaceHeader } from "./race-header";
 import { ReplayControls } from "./replay-controls";
+import { FocusPanel } from "./focus-panel";
+import { RaceFeed } from "./race-feed";
 import { TrackMap } from "./track-map";
 
 interface Catalog {
@@ -58,6 +60,12 @@ export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
   const connection = useRaceStore((s) => s.connection);
   const closedReason = useRaceStore((s) => s.closedReason);
   const catalog = useCatalog(race.replay?.sessionKey);
+  const focus = useRaceStore((s) => s.focus);
+  const toggleFocus = useRaceStore((s) => s.toggleFocus);
+  const focused = focus != null ? race.drivers[focus] : undefined;
+  const retired = Object.values(race.drivers)
+    .filter((d) => d.retired)
+    .map((d) => d.driverNumber);
 
   if (connection === "closed") {
     return (
@@ -81,8 +89,18 @@ export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
             <p className="py-20 text-center text-muted">Conectando à sala…</p>
           )}
         </div>
-        <div className="lg:sticky lg:top-4 lg:order-2">
-          <TrackMap track={catalog.track} drivers={Object.values(catalog.drivers)} buffer={buffer} />
+        <div className="flex flex-col gap-4 lg:order-2">
+          <TrackMap track={catalog.track} drivers={Object.values(catalog.drivers)} buffer={buffer} retired={retired} />
+          {focused && (
+            <FocusPanel
+              driver={focused}
+              info={catalog.drivers[focused.driverNumber]}
+              sessionKey={race.replay?.sessionKey}
+              virtualTime={race.replay?.virtualTime}
+              onClose={() => toggleFocus(focused.driverNumber)}
+            />
+          )}
+          <RaceFeed feed={race.feed} drivers={catalog.drivers} />
         </div>
       </main>
       <ReplayControls

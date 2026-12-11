@@ -38,10 +38,12 @@ export function TrackMap({
   track,
   drivers,
   buffer,
+  retired,
 }: {
   track: Track | null;
   drivers: DriverInfo[];
   buffer: PositionBuffer;
+  retired: number[];
 }) {
   const frame = useMemo(() => (track ? frameOf(track) : null), [track]);
   const focus = useRaceStore((s) => s.focus);
@@ -95,7 +97,8 @@ export function TrackMap({
           .sort((a, b) => Number(a.driverNumber === focus) - Number(b.driverNumber === focus))
           .map((d) => {
           const focused = focus === d.driverNumber;
-          const dimmed = focus != null && !focused;
+          const out = retired.includes(d.driverNumber);
+          const dimmed = out || (focus != null && !focused);
           const colour = d.teamColour ? `#${d.teamColour}` : "var(--muted)";
           return (
             <g
@@ -104,7 +107,7 @@ export function TrackMap({
                 if (el) cars.current.set(d.driverNumber, el);
                 else cars.current.delete(d.driverNumber);
               }}
-              style={{ display: "none", cursor: "pointer", opacity: dimmed ? 0.35 : 1 }}
+              style={{ display: "none", cursor: "pointer", opacity: out ? 0.2 : dimmed ? 0.35 : 1 }}
               onClick={() => toggleFocus(d.driverNumber)}
             >
               <title>{`${d.acronym ?? d.driverNumber} · ${d.teamName ?? ""}`}</title>

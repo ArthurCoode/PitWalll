@@ -82,11 +82,11 @@ const Row = memo(function Row({
       aria-selected={focused}
       className={`cursor-pointer border-b border-line/60 font-mono tabular-nums last:border-0 hover:bg-surface-2 ${
         focused ? "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]" : ""
-      }`}
+      } ${d.retired ? "text-muted opacity-60" : ""}`}
     >
       <td className="py-2 pl-4">
         <span className="inline-flex w-8 items-center gap-1">
-          <span className="w-4 text-right">{d.position ?? "—"}</span>
+          <span className="w-4 text-right">{d.retired ? <abbr title="Abandonou" className="no-underline">AB</abbr> : (d.position ?? "—")}</span>
           {move && (
             <span
               key={move.at}
@@ -110,8 +110,10 @@ const Row = memo(function Row({
           <span className="hidden text-xs text-muted 2xl:inline">{info?.teamName}</span>
         </span>
       </td>
-      <td className="py-2 text-right">{isLeader ? <span className="text-muted">Líder</span> : gap(d.gapToLeader, d.lapsDown)}</td>
-      <td className="py-2 text-right">{isLeader ? "" : gap(d.interval)}</td>
+      <td className="py-2 text-right">
+        {d.retired ? <span className="font-sans text-xs">abandonou</span> : isLeader ? <span className="text-muted">Líder</span> : gap(d.gapToLeader, d.lapsDown)}
+      </td>
+      <td className="py-2 text-right">{isLeader || d.retired ? "" : gap(d.interval)}</td>
       <td className="py-2 pl-6">
         {tyre ? (
           <span className="inline-flex items-center gap-2" title={`${tyre.name}, ${d.tyreAge ?? "?"} voltas`}>
@@ -122,6 +124,11 @@ const Row = memo(function Row({
               {tyre.letter}
             </span>
             <span className="text-xs text-muted">{d.tyreAge ?? ""}</span>
+            {d.pitWindow === 0 && !d.retired && (
+              <span className="rounded bg-accent/15 px-1 text-[9px] font-semibold text-accent" title="Janela de pit aberta">
+                PIT
+              </span>
+            )}
           </span>
         ) : (
           "—"
