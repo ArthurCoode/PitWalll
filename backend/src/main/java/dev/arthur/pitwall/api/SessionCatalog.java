@@ -1,6 +1,8 @@
 package dev.arthur.pitwall.api;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,6 +29,24 @@ class SessionCatalog {
 
 	record LapInfo(int lapNumber, Instant completedAt, double seconds, boolean pitOutLap, Integer stint,
 			String compound) {
+	}
+
+	/** Uma amostra de telemetria; {@code t} em segundos desde o início da volta. */
+	record CarSample(double t, Integer speed, Integer rpm, Integer gear, Integer throttle, Integer brake,
+			Integer drs) {
+	}
+
+	record LocationSample(double t, int x, int y) {
+	}
+
+	/** Telemetria de uma volta completa: canais do carro, posições e parciais. */
+	record LapTelemetry(int driverNumber, int lapNumber, double seconds, Double sector1, Double sector2,
+			Double sector3, boolean pitOutLap, String compound, Integer tyreAge, List<CarSample> samples,
+			List<LocationSample> locations) {
+	}
+
+	/** Um stint até onde a corrida já chegou: {@code lapEnd} nunca passa da última volta completada. */
+	record StintBar(int driverNumber, int stint, String compound, int lapStart, int lapEnd, Integer tyreAgeAtStart) {
 	}
 
 	private final JdbcClient jdbc;
@@ -112,11 +132,120 @@ class SessionCatalog {
 				""")
 			.param("sk", sessionKey)
 			.param("n", driverNumber)
-			.param("until", until.atOffset(java.time.ZoneOffset.UTC))
+			.param("until", until.atOffset(ZoneOffset.UTC))
 			.query((rs, i) -> new LapInfo(rs.getInt("lap_number"),
-					rs.getObject("completed_at", java.time.OffsetDateTime.class).toInstant(), rs.getDouble("lap_duration"),
+					rs.getObject("completed_at", OffsetDateTime.class).toInstant(), rs.getDouble("lap_duration"),
 					rs.getBoolean("pit_out"), rs.getObject("stint_number", Integer.class), rs.getString("compound")))
 			.list();
+	}
+
+	/**
+	 * Telemetria de uma volta, se ela já foi completada até {@code until}. A janela da volta vai de
+	 * {@code date_start} até {@code date_start + lap_duration}; amostras de posição em (0, 0) são falhas
+	 * de leitura e ficam de fora.
+	 */
+	Optional<LapTelemetry> telemetry(int sessionKey, int driverNumber, int lapNumber, Instant until) {
+		record Lap(OffsetDateTime start, OffsetDateTime end, double seconds, Double s1, Double s2, Double s3,
+				boolean pitOut, String compound, Integer tyreAge) {
+		}
+		Optional<Lap> found = jdbc.sql("""
+				SELECT l.date_start, l.date_start + make_interval(secs => l.lap_duration::float8) AS date_end,
+				       l.lap_duration, l.sector1, l.sector2, l.sector3, coalesce(l.is_pit_out_lap, false) AS pit_out,
+				       s.compound, s.tyre_age_at_start + (l.lap_number - s.lap_start) AS tyre_age
+				  FROM laps l
+				  LEFT JOIN stints s ON s.session_key = l.session_key AND s.driver_number = l.driver_number
+				                    AND l.lap_number BETWEEN s.lap_start AND coalesce(s.lap_end, l.lap_number)
+				 WHERE l.session_key = :sk AND l.driver_number = :n AND l.lap_number = :lap
+				   AND l.lap_duration IS NOT NULL AND l.date_start IS NOT NULL
+				   AND l.date_start + make_interval(secs => l.lap_duration::float8) <= :until
+				""")
+			.param("sk", sessionKey)
+			.param("n", driverNumber)
+			.param("lap", lapNumber)
+			.param("until", until.atOffset(ZoneOffset.UTC))
+			.query((rs, i) -> new Lap(rs.getObject("date_start", OffsetDateTime.class),
+					rs.getObject("date_end", OffsetDateTime.class), rs.getDouble("lap_duration"),
+					decimal(rs.getBigDecimal("sector1")), decimal(rs.getBigDecimal("sector2")),
+					decimal(rs.getBigDecimal("sector3")), rs.getBoolean("pit_out"), rs.getString("compound"),
+					rs.getObject("tyre_age", Integer.class)))
+			.optional();
+		if (found.isEmpty()) {
+			return Optional.empty();
+		}
+		Lap lap = found.get();
+		long startMicros = micros(lap.start());
+		List<CarSample> samples = jdbc.sql("""
+				SELECT ts, speed, rpm, n_gear, throttle, brake, drs FROM car_data
+				 WHERE session_key = :sk AND driver_number = :n AND ts >= :from AND ts <= :to
+				 ORDER BY ts
+				""")
+			.param("sk", sessionKey)
+			.param("n", driverNumber)
+			.param("from", lap.start())
+			.param("to", lap.end())
+			.query((rs, i) -> new CarSample(seconds(rs.getObject("ts", OffsetDateTime.class), startMicros),
+					rs.getObject("speed", Integer.class), rs.getObject("rpm", Integer.class),
+					rs.getObject("n_gear", Integer.class), rs.getObject("throttle", Integer.class),
+					rs.getObject("brake", Integer.class), rs.getObject("drs", Integer.class)))
+			.list();
+		List<LocationSample> locations = jdbc.sql("""
+				SELECT ts, x, y FROM car_location
+				 WHERE session_key = :sk AND driver_number = :n AND ts >= :from AND ts <= :to
+				   AND NOT (x = 0 AND y = 0)
+				 ORDER BY ts
+				""")
+			.param("sk", sessionKey)
+			.param("n", driverNumber)
+			.param("from", lap.start())
+			.param("to", lap.end())
+			.query((rs, i) -> new LocationSample(seconds(rs.getObject("ts", OffsetDateTime.class), startMicros),
+					rs.getInt("x"), rs.getInt("y")))
+			.list();
+		return Optional.of(new LapTelemetry(driverNumber, lapNumber, lap.seconds(), lap.s1(), lap.s2(), lap.s3(),
+				lap.pitOut(), lap.compound(), lap.tyreAge(), samples, locations));
+	}
+
+	/**
+	 * Stints de todos os pilotos até {@code until}. Cada stint é cortado na última volta que o piloto já
+	 * completou, e os que ainda não começaram ficam de fora: a troca de pneu só aparece depois de
+	 * acontecer.
+	 */
+	List<StintBar> strategy(int sessionKey, Instant until) {
+		return jdbc.sql("""
+				WITH done AS (
+				  SELECT driver_number, max(lap_number) AS laps
+				    FROM laps
+				   WHERE session_key = :sk AND date_start IS NOT NULL AND lap_duration IS NOT NULL
+				     AND date_start + make_interval(secs => lap_duration::float8) <= :until
+				   GROUP BY driver_number
+				)
+				SELECT s.driver_number, s.stint_number, s.compound, s.lap_start,
+				       least(coalesce(s.lap_end, d.laps), d.laps) AS lap_end, s.tyre_age_at_start
+				  FROM stints s
+				  JOIN done d ON d.driver_number = s.driver_number
+				 WHERE s.session_key = :sk AND s.lap_start <= d.laps
+				 ORDER BY s.driver_number, s.stint_number
+				""")
+			.param("sk", sessionKey)
+			.param("until", until.atOffset(ZoneOffset.UTC))
+			.query((rs, i) -> new StintBar(rs.getInt("driver_number"), rs.getInt("stint_number"),
+					rs.getString("compound"), rs.getInt("lap_start"), rs.getInt("lap_end"),
+					rs.getObject("tyre_age_at_start", Integer.class)))
+			.list();
+	}
+
+	private static Double decimal(java.math.BigDecimal value) {
+		return value == null ? null : value.doubleValue();
+	}
+
+	private static long micros(OffsetDateTime t) {
+		Instant i = t.toInstant();
+		return i.getEpochSecond() * 1_000_000 + i.getNano() / 1_000;
+	}
+
+	/** Segundos desde o início da volta, com precisão de milissegundo. */
+	private static double seconds(OffsetDateTime t, long startMicros) {
+		return Math.round((micros(t) - startMicros) / 1_000.0) / 1_000.0;
 	}
 
 	List<DriverInfo> drivers(int sessionKey) {

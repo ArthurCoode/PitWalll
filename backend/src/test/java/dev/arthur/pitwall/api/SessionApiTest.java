@@ -39,6 +39,7 @@ class SessionApiTest {
 	FakeOpenF1Api api;
 
 	@Test
+	@SuppressWarnings("unchecked")
 	void listsSessionsAndDrivers() {
 		data.upsertSession(api.session(SESSION).orElseThrow());
 		importer.run(jobs.create(SESSION));
@@ -72,6 +73,40 @@ class SessionApiTest {
 			.body(new ParameterizedTypeReference<>() {
 			});
 		assertThat(early).hasSize(2);
+
+		// Telemetria: a volta 2 começa 12:04:00 e dura 75,123 s; o fake amostra a cada 30 s.
+		Object lap2Done = laps.get(1).get("completedAt");
+		Map<String, Object> telemetry = http().get()
+			.uri("/api/sessions/{key}/telemetry?driver=4&lap=2&until={until}", SESSION, lap2Done)
+			.retrieve()
+			.body(Map.class);
+		assertThat(telemetry).containsEntry("lapNumber", 2)
+			.containsEntry("compound", "MEDIUM")
+			.containsEntry("tyreAge", 1)
+			.containsEntry("sector1", 19.1);
+		assertThat((List<Map<String, Object>>) telemetry.get("samples")).extracting(s -> s.get("t"))
+			.containsExactly(0.0, 30.0, 60.0);
+		assertThat((List<Map<String, Object>>) telemetry.get("samples")).first()
+			.satisfies(s -> assertThat(s).containsEntry("speed", 300).containsEntry("gear", 8));
+		assertThat((List<?>) telemetry.get("locations")).hasSize(3);
+		// A volta 3 ainda não terminou nesse instante: não existe para o cliente.
+		assertThat(http().get()
+			.uri("/api/sessions/{key}/telemetry?driver=4&lap=3&until={until}", SESSION, lap2Done)
+			.retrieve()
+			.toBodilessEntity()
+			.getStatusCode()
+			.value()).isEqualTo(404);
+
+		// Estratégia: o stint (voltas 1 a 3) aparece cortado na última volta completada.
+		List<Map<String, Object>> strategy = http().get()
+			.uri("/api/sessions/{key}/strategy?until={until}", SESSION, lap2Done)
+			.retrieve()
+			.body(new ParameterizedTypeReference<>() {
+			});
+		assertThat(strategy).hasSize(3)
+			.allSatisfy(s -> assertThat(s).containsEntry("compound", "MEDIUM")
+				.containsEntry("lapStart", 1)
+				.containsEntry("lapEnd", 2));
 
 		Map<String, Object> track = http().get().uri("/api/sessions/{key}/track", SESSION).retrieve().body(Map.class);
 		assertThat(track).containsKeys("driverNumber", "lapNumber");
