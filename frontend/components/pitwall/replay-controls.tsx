@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 import type { ClientCommand, ReplayStatus } from "@/lib/race/types";
 import { SPEEDS } from "@/lib/race/types";
 
@@ -20,7 +22,14 @@ export function ReplayControls({
 }) {
   const playing = replay?.playing ?? false;
   const lap = leaderLap && totalLaps ? Math.min(leaderLap, totalLaps) : leaderLap;
-  const progress = lap && totalLaps ? (lap / totalLaps) * 100 : 0;
+  // Volta escolhida enquanto o usuário arrasta; o SEEK só sai quando ele solta.
+  const [target, setTarget] = useState<number | null>(null);
+  const shown = target ?? lap ?? 0;
+  const progress = shown && totalLaps ? (shown / totalLaps) * 100 : 0;
+  const commit = () => {
+    if (target != null && target !== lap) send({ cmd: "SEEK", lap: target });
+    setTarget(null);
+  };
 
   return (
     <footer className="sticky bottom-0 border-t border-line bg-surface/95 backdrop-blur">
@@ -62,11 +71,41 @@ export function ReplayControls({
         </div>
 
         <div className="flex min-w-48 flex-1 items-center gap-3">
-          <div className="h-1 flex-1 overflow-hidden rounded-full bg-line">
-            <div className="h-full bg-accent transition-[width] duration-500" style={{ width: `${progress}%` }} />
+          <div className="relative flex h-5 flex-1 items-center">
+            <div className="h-1 w-full overflow-hidden rounded-full bg-line">
+              <div
+                className={`h-full bg-accent ${target == null ? "transition-[width] duration-500" : ""}`}
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+            {totalLaps != null && (
+              <input
+                type="range"
+                min={1}
+                max={totalLaps}
+                step={1}
+                value={Math.max(1, shown)}
+                disabled={disabled || !replay}
+                onChange={(e) => setTarget(Number(e.target.value))}
+                onPointerUp={commit}
+                onKeyUp={(e) => {
+                  if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End" || e.key.startsWith("Page")) commit();
+                }}
+                onBlur={() => setTarget(null)}
+                aria-label="Pular para a volta"
+                aria-valuetext={`Volta ${Math.max(1, shown)} de ${totalLaps}`}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+              />
+            )}
           </div>
-          <span className="font-mono text-sm tabular-nums">
-            {replay?.finished ? "Fim do replay" : lap ? `Volta ${lap}${totalLaps ? ` / ${totalLaps}` : ""}` : "Pré-largada"}
+          <span className="min-w-28 text-right font-mono text-sm tabular-nums">
+            {target != null
+              ? `Ir para ${target} / ${totalLaps}`
+              : replay?.finished
+                ? "Fim do replay"
+                : lap
+                  ? `Volta ${lap}${totalLaps ? ` / ${totalLaps}` : ""}`
+                  : "Pré-largada"}
           </span>
         </div>
 

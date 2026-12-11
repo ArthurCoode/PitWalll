@@ -107,6 +107,7 @@ export type ClientCommand =
   | { cmd: "PLAY" }
   | { cmd: "PAUSE" }
   | { cmd: "SPEED"; value: number }
+  | { cmd: "SEEK"; lap: number }
   | { cmd: "RESYNC" };
 
 export const SPEEDS = [1, 2, 5, 10] as const;

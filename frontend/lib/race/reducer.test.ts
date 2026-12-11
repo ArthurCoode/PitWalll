@@ -131,7 +131,7 @@ describe("reduce", () => {
     expect(standings(state.drivers).map((d) => d.driverNumber)).toEqual([81, 4]);
   });
 
-  it("status de uma epoch nova pede RESYNC", () => {
+  it("SEEK: status de epoch nova espera o snapshot publicado pelo servidor; RESYNC só se ele não vier", () => {
     const status = (epoch: number): ServerMessage => ({
       v: 1,
       kind: "REPLAY_STATUS",
@@ -146,6 +146,22 @@ describe("reduce", () => {
     const same = apply(initialRaceState, snapshot(1), status(0));
     expect(same.resync).toBe(false);
     expect(same.state.replay?.speed).toBe(5);
-    expect(apply(same.state, status(1)).resync).toBe(true);
+    const seeking = apply(same.state, status(1));
+    expect(seeking.resync).toBe(false);
+    expect(seeking.state.awaitingSnapshot).toBe(true);
+    // Deltas da época antiga ainda em trânsito não mexem no estado.
+    expect(apply(seeking.state, update(2, 4, { lastLap: 99 })).state.drivers[4].lastLap).not.toBe(99);
+    // O snapshot da época nova chega pelo stream e libera os deltas.
+    const after = apply(seeking.state, snapshot(40, 1), update(41, 4, { lastLap: 71.2 }, 1));
+    expect(after.state.epoch).toBe(1);
+    expect(after.state.drivers[4].lastLap).toBe(71.2);
+    // Sem snapshot até o próximo status: pede RESYNC.
+    expect(apply(seeking.state, status(1)).resync).toBe(true);
+  });
+
+  it("ignora snapshot de época anterior", () => {
+    const { state } = apply(initialRaceState, snapshot(40, 1), snapshot(10, 0));
+    expect(state.epoch).toBe(1);
+    expect(state.seq).toBe(40);
   });
 });

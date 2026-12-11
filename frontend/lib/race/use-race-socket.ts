@@ -27,12 +27,18 @@ function socketUrl(roomId: string): string {
  * - Queda de conexão: reconecta com backoff exponencial (0,5 s até 10 s). A nova conexão
  *   recebe um snapshot novo, então nada se perde.
  */
-export function useRaceSocket(roomId: string, onPositions?: (samples: PositionsSample[]) => void) {
+export function useRaceSocket(
+  roomId: string,
+  onPositions?: (samples: PositionsSample[]) => void,
+  onEpochChange?: () => void,
+) {
   const socket = useRef<WebSocket | null>(null);
   const positionsHandler = useRef(onPositions);
+  const epochHandler = useRef(onEpochChange);
   useEffect(() => {
     positionsHandler.current = onPositions;
-  }, [onPositions]);
+    epochHandler.current = onEpochChange;
+  }, [onPositions, onEpochChange]);
 
   useEffect(() => {
     const { receive, setConnection, reset } = useRaceStore.getState();
@@ -40,6 +46,8 @@ export function useRaceSocket(roomId: string, onPositions?: (samples: PositionsS
     let attempt = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
+    // Época das amostras no buffer do mapa. Num SEEK, as posições antigas não valem mais.
+    let epoch = -1;
 
     const connect = () => {
       const ws = new WebSocket(socketUrl(roomId));
@@ -53,8 +61,12 @@ export function useRaceSocket(roomId: string, onPositions?: (samples: PositionsS
         if (receive(message)) {
           ws.send(JSON.stringify({ cmd: "RESYNC" } satisfies ClientCommand));
         }
+        if (message.kind === "SNAPSHOT" && message.epoch > epoch) {
+          if (epoch >= 0) epochHandler.current?.();
+          epoch = message.epoch;
+        }
         // As amostras do mapa vão direto para o buffer, fora do React. Repetidas são ignoradas lá.
-        if (message.kind === "POSITIONS") {
+        if (message.kind === "POSITIONS" && message.epoch >= epoch) {
           positionsHandler.current?.(message.samples as PositionsSample[]);
         }
       };

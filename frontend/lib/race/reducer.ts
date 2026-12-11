@@ -54,11 +54,17 @@ export interface Reduced {
  * - o SNAPSHOT substitui tudo e define o seq de partida;
  * - mensagem de epoch anterior é descartada;
  * - delta com seq <= último aplicado é descartado (já está contido no estado);
- * - delta com seq > último + 1 indica buraco: pede RESYNC e ignora o resto até o snapshot.
+ * - delta com seq > último + 1 indica buraco: pede RESYNC e ignora o resto até o snapshot;
+ * - status com epoch nova (SEEK): ignora deltas até o SNAPSHOT da época nova, que o servidor publica
+ *   sozinho depois de reconstruir o estado. Se o próximo status chegar e ele ainda não veio, pede RESYNC.
  */
 export function reduce(state: RaceState, message: ServerMessage, now: number): Reduced {
   switch (message.kind) {
     case "SNAPSHOT": {
+      // Um snapshot de época anterior chegaria atrasado: o estado atual já é mais novo.
+      if (state.ready && message.epoch < state.epoch) {
+        return { state, resync: false };
+      }
       const drivers: Record<number, DriverState> = {};
       for (const driver of message.drivers) {
         drivers[driver.driverNumber] = driver;
@@ -91,7 +97,13 @@ export function reduce(state: RaceState, message: ServerMessage, now: number): R
       };
       // Uma epoch nova (SEEK) invalida o estado atual.
       const newEpoch = state.ready && replay.epoch > state.epoch;
-      return { state: { ...state, replay }, resync: newEpoch && !state.awaitingSnapshot };
+      if (!newEpoch) {
+        return { state: { ...state, replay }, resync: false };
+      }
+      if (!state.awaitingSnapshot) {
+        return { state: { ...state, replay, awaitingSnapshot: true }, resync: false };
+      }
+      return { state: { ...state, replay }, resync: true };
     }
     case "ERROR":
       return { state: { ...state, lastError: message.message }, resync: false };

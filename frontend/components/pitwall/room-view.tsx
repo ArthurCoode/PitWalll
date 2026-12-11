@@ -55,7 +55,9 @@ export function RoomView({ params }: { params: Promise<{ roomId: string }> }) {
   const [buffer] = useState(() => new PositionBuffer());
   useEffect(() => () => buffer.clear(), [buffer, roomId]);
   const onPositions = useCallback((samples: PositionsSample[]) => buffer.add(samples), [buffer]);
-  const send = useRaceSocket(roomId, onPositions);
+  // SEEK: as posições antigas não valem mais; o mapa espera as amostras da época nova.
+  const onEpochChange = useCallback(() => buffer.clear(), [buffer]);
+  const send = useRaceSocket(roomId, onPositions, onEpochChange);
   const race = useRaceStore((s) => s.race);
   const connection = useRaceStore((s) => s.connection);
   const closedReason = useRaceStore((s) => s.closedReason);
