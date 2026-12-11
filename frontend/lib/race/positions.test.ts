@@ -67,4 +67,18 @@ describe("PlaybackClock", () => {
     clock.advance(16, T0, 1, true);
     expect(clock.advance(16, T0 + 600_000, 1, true)).toBe(T0 + 600_000 - 600);
   });
+
+  it("a direção segue o movimento, com y invertido para o SVG", () => {
+    const buffer = new PositionBuffer();
+    const at = (ms: number) => new Date(Date.UTC(2025, 0, 1, 12, 0, 0, ms)).toISOString();
+    buffer.add([
+      // (0, 0) é falha de leitura e o buffer descarta; por isso os carros partem de (10, 10).
+      { t: at(0), cars: [{ n: 1, x: 10, y: 10 }, { n: 2, x: 10, y: 10 }, { n: 3, x: 50, y: 50 }] },
+      { t: at(1000), cars: [{ n: 1, x: 110, y: 10 }, { n: 2, x: 10, y: 110 }, { n: 3, x: 51, y: 50 }] },
+    ]);
+    const mid = Date.parse(at(500));
+    expect(buffer.headingAt(1, mid)).toBeCloseTo(0, 6); // para a direita
+    expect(buffer.headingAt(2, mid)).toBeCloseTo(-90, 6); // y da OpenF1 sobe = para cima no SVG
+    expect(buffer.headingAt(3, mid)).toBeNull(); // quase parado
+  });
 });

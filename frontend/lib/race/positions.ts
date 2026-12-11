@@ -75,6 +75,21 @@ export class PositionBuffer {
     return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
   }
 
+  /**
+   * Direção do movimento no instante t, em graus no sistema do SVG (y para baixo; 0 = para a direita).
+   * Usa a posição `spanMs` antes e depois de t, o que suaviza o ruído das amostras. Parado (menos de
+   * `minDistance` entre os dois pontos), devolve null e quem desenha mantém a direção anterior.
+   */
+  headingAt(driverNumber: number, t: number, spanMs = 350, minDistance = 5): number | null {
+    const a = this.positionAt(driverNumber, t - spanMs);
+    const b = this.positionAt(driverNumber, t + spanMs);
+    if (!a || !b) return null;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    if (Math.hypot(dx, dy) < minDistance) return null;
+    return (Math.atan2(-dy, dx) * 180) / Math.PI;
+  }
+
   /** Descarta histórico antigo, mantendo sempre a última amostra anterior a t. */
   prune(t: number): void {
     const limit = t - KEEP_MS;
