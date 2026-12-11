@@ -822,7 +822,7 @@ Cada fase termina com **algo funcionando + commit + uma linha no README**. Não 
 9. **Próximos passos**.
 10. **Aviso legal** de projeto não oficial.
 
-Escreva o README **em inglês** (com uma versão em PT, se quiser). Recrutadores de big tech e de equipes internacionais vão ler, e é um ótimo treino de inglês técnico.
+O README é escrito **em português**, no mesmo padrão dos outros repositórios de portfólio (cabeçalho centralizado, sumário numerado, destaques, telas, limitações e histórico). Uma versão em inglês pode vir depois.
 
 Este documento de projeto fica em `docs/plano.md`, e as decisões viram ADRs em `docs/decisoes/`. O `README.md` da raiz é só a vitrine.
 
